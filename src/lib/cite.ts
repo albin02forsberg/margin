@@ -48,13 +48,16 @@ export function bibKeywords(lines: Iterable<string>) {
   const out: string[] = [];
   let block = false;
   for (const l of lines) {
-    if (/^\s*#\+begin_/i.test(l)) block = true;
-    else if (/^\s*#\+end_/i.test(l)) block = false;
+    if (BLOCK_BEGIN.test(l)) block = true;
+    else if (BLOCK_END.test(l)) block = false;
     else if (!block && isBibKeyword(l)) out.push(l);
   }
   return out.join("\n");
 }
 export const isBibKeyword = (line: string) => /^\s*#\+bibliography:/i.test(line);
+const BLOCK_BEGIN = /^\s*#\+begin_/i, BLOCK_END = /^\s*#\+end_/i;
+/** Whether LINE can change `bibKeywords`' result: a keyword or a block delimiter (#1486). */
+export const affectsBibKeywords = (line: string) => isBibKeyword(line) || BLOCK_BEGIN.test(line) || BLOCK_END.test(line);
 
 /** A `#+PRINT_BIBLIOGRAPHY:` line (#1336): shown as the note's cited entries, expanded only at export, never written. */
 export const printBibDirective = (line: string) => /^\s*#\+print_bibliography:/i.test(line);

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { bibEditMatters, bibKeywords, bibLine, bibliography, chip, citeAt, citeQuery, cites, citeText, printBibDirective, type BibEntry } from "./cite.ts";
+import { affectsBibKeywords, bibEditMatters, bibKeywords, bibLine, bibliography, chip, citeAt, citeQuery, cites, citeText, printBibDirective, type BibEntry } from "./cite.ts";
 
 test("cites: keys with ranges, prefixes and suffixes ignored", () => {
   const l = "As [cite:@a;@b] and [cite/t:see @smith20 p. 3; @lee.] ok [[x]] [cite:no keys]";
@@ -69,4 +69,9 @@ test("bibEditMatters: only cite or #+ lines", () => {
   assert.ok(bibEditMatters("see [cite:@a]", "see [cite:@"));
   assert.ok(bibEditMatters("x", "#+PRINT_BIBLIOGRAPHY:"));
   assert.ok(bibEditMatters("#+begin_src", "x"));
+});
+
+test("affectsBibKeywords: keyword and block delimiter lines", () => {
+  for (const l of ["#+bibliography: a.bib", "#+BEGIN_EXAMPLE", "  #+end_src", "#+begin_quote"]) assert.ok(affectsBibKeywords(l), l);
+  for (const l of ["text", "#+title: x", "#+print_bibliography:", "# begin_src"]) assert.ok(!affectsBibKeywords(l), l);
 });
