@@ -356,6 +356,7 @@ profile clocks out first, and warns where old files stay (nothing is moved).
 | Ctrl+P | Open a note — or type a title to create one |
 | Ctrl+Shift+N | New note |
 | Space s o | Occur: list the lines of this note matching a search (same syntax, or `/regex/`) with their heading path; Enter jumps to one |
+| Space s c | Count lines, words and characters of the selection (every selection range summed) or, with none, the note (or narrowed heading); shown as a message, e.g. `Selection: 12 lines, 210 words, 1,304 characters` |
 | Space s r | Related notes (by meaning): the notes closest to this one in the semantic index (needs **Semantic index of my notes**), each with its best-matching heading; Enter jumps to that section |
 | Ctrl+Shift+F | Search all notes as you type (lines with every word, in any order; `"quote"` a phrase, `-word` or `-"phrase"` to exclude, `in:folder` or `in:parent/child` to search one folder, `re:ABC-\d+` or `re:"TODO\s+\w+"` for a regex that must match, `case:match` to make the whole query case-sensitive; a bad regex shows as the only row). Start with `~` to search by meaning instead (`~ how we price renewals`): the sections closest to it in the semantic index, with note › heading and similarity; needs **Semantic index of my notes** |
 | Ctrl+L | Insert a link to another note or to any heading (a heading without an `:ID:` links as `[[file:note.org::*Heading]]`, or `[[*Heading]]` in the same note; a one-line selection becomes the link text; pasting a URL over a selection links it too) |

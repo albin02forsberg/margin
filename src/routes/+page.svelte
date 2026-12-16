@@ -71,7 +71,7 @@
   import { dropWorkspace, parseWorkspaces, putWorkspace, renameInWorkspaces, workspaceName, type Workspaces } from "$lib/workspaces";
   import { parseFolds, putFolds } from "$lib/folds";
   import { nextZoom, parseZoom, wheelZoom } from "$lib/zoom";
-  import { bufferPos, lineCol, parseWordGoal, selectionWords, wordCount, wordsLabel } from "$lib/words";
+  import { bufferPos, countSummary, formatCountSummary, lineCol, parseWordGoal, selectionWords, wordCount, wordsLabel } from "$lib/words";
   import { pushCapped, serial, stale } from "$lib/undo";
   import { MENUS } from "$lib/menubar";
   import { windowTitle } from "$lib/wintitle";
@@ -3953,6 +3953,10 @@
     { label: "Command palette", keys: ["Ctrl+K"], leader: "SPC", run: () => palette() },
     { label: "Open note…", keys: ["Ctrl+P"], leader: ".", run: quickOpen },
     { label: "Search in this note (occur)…", leader: "s o", run: occur },
+    { label: "Count lines, words and characters (selection or note)", leader: "s c", run: () => {
+      const t = tabs[cur], s = view.state;
+      flash(formatCountSummary(countSummary(s, !t?.path || /\.org(_archive)?$/.test(t.path), ed.narrowedRange(s))));
+    } },
     { label: "Related notes (by meaning)…", leader: "s r", run: () => act(relatedNotes) },
     { label: "Search in all notes", keys: ["Ctrl+Shift+F"], leader: "/", run: search },
     { label: "New task", keys: ["Ctrl+N"], leader: "a", run: () => newTask() },
