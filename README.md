@@ -1358,6 +1358,11 @@ the path filled in (the AppImage itself on Linux) and a Copy button; for Claude 
   note sections closest in meaning to the query, from the same index, answered the same way (the
   query is embedded with `ai_embed_model` through Ollama). With the built-in embedder it isn't
   offered, so the MCP server never loads the 132 MB model; search by meaning in the app (`~`) instead.
+- `ledger_summary` (month: `YYYY-MM`, default this month; filter: `#category` or `@payee`): once the
+  ledger file exists, a month of the Ledger as the app counts it (entries in the month of their own
+  date, currencies never mixed): income, expenses and net per currency, totals per category and
+  payee, the `ledger_budgets` and what the month used of them, and the entries with their line. A
+  filter narrows the totals and entries, not the budgets.
 
 It also offers three prompts, which Claude clients show as ready-made commands: `daily_plan` (agenda,
 clock status and yesterday's journal, then a plan for today), `weekly_review` (time report, done,
@@ -1385,6 +1390,9 @@ that change notes the way the app does:
   adds to them, and `""` clears a field. Only the fields given change, and a bad value writes nothing.
 - `append_to_journal` (text, date, heading): org text in that day's journal file, placed like
   `append_to_note`; a missing day file is created first, with the `journal_template`, as the app does.
+- `add_ledger_entry` (line): a Ledger entry from the same quick-add line as the app (`12.50 lunch
+  @anna #food`, `+1200 SEK salary`, `2026-11-02 8 coffee`), filed under its month's heading with the
+  app's auto-category; the ledger file is created if missing, and a line it can't read writes nothing.
 
 Each edit reads the file fresh and is refused if it changed in between (or since the text passed
 as `expect`), so it never overwrites an edit from the app; the app reloads the note, or offers its
