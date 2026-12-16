@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { notesText, notesToShow } from "./whatsnew.ts";
+import { notesBody, notesText, notesToShow } from "./whatsnew.ts";
 
 const raw = (o: object) => JSON.stringify(o);
 
