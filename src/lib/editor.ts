@@ -1409,13 +1409,16 @@ const theme = EditorView.theme({
   ".cm-scroller": { fontFamily: "var(--editor-font)", lineHeight: "1.65", containerType: "inline-size" },
   ".cm-content": { padding: "24px 0 40vh", maxWidth: "72ch", margin: "0 auto", caretColor: "var(--accent)" },
   ".cm-line": { padding: "0 36px" },
-  ".cm-activeLine": { backgroundColor: "var(--active)" },
+  ".cm-activeLine": { backgroundColor: "color-mix(in srgb, var(--active) 55%, transparent)" },
   ".cm-tooltip.cm-tooltip-autocomplete": { background: "var(--panel)", color: "var(--fg)", border: "1px solid var(--border)", borderRadius: "var(--radius)", boxShadow: "var(--soft)", fontFamily: "var(--sans)", fontSize: "var(--fs-md)" },
   ".cm-tooltip-autocomplete ul li[aria-selected]": { background: "var(--sel) !important", color: "var(--fg) !important" },
   ".cm-completionDetail": { color: "var(--dim)", fontStyle: "normal", marginLeft: "1em" },
   ".cm-completionMatchedText": { textDecoration: "none", color: "var(--accent)" },
   ".cm-foldPlaceholder": { background: "var(--active)", border: "none", color: "var(--dim)", padding: "0 6px", borderRadius: "var(--radius-sm)", margin: "0 4px" },
   "&.cm-focused .cm-selectionBackground, .cm-selectionBackground": { backgroundColor: "var(--sel) !important" },
+  ".cm-selectionMatch": { backgroundColor: "color-mix(in srgb, var(--sel) 60%, transparent)" },
+  ".cm-searchMatch": { backgroundColor: "color-mix(in srgb, var(--accent) 30%, transparent)" },
+  ".cm-searchMatch.cm-searchMatch-selected": { backgroundColor: "color-mix(in srgb, var(--accent) 55%, transparent)" },
   ".cm-fat-cursor": { background: "var(--accent) !important", color: "var(--bg) !important" },
   "&:not(.cm-focused) .cm-fat-cursor": { outline: "1px solid var(--accent)", background: "none !important" },
   // the Vim status line: part of the card (CodeMirror's light default draws a #ddd edge and its own fill)
@@ -1449,7 +1452,7 @@ const theme = EditorView.theme({
   ".cm-org-prio": { fontSize: "0.68em", fontWeight: "700", color: "var(--dim)", border: "1px solid var(--border)", borderRadius: "var(--radius-sm)", padding: "0 0.35em", verticalAlign: "0.18em", fontFamily: "var(--sans)", display: "inline-block", textDecoration: "none" },
   ".cm-org-prio-A": { color: "var(--todo)", borderColor: "color-mix(in srgb, var(--todo) 45%, transparent)" },
   ".cm-org-prio-B": { color: "var(--h5)", borderColor: "color-mix(in srgb, var(--h5) 45%, transparent)" },
-  ".cm-org-tag": { fontSize: "0.68em", fontWeight: "500", color: "var(--tag-color, var(--dim))", background: "var(--tag-bg, var(--active))", borderRadius: "999px", padding: "0.1em 0.6em", marginLeft: "0.3em", verticalAlign: "0.18em", fontFamily: "var(--sans)", display: "inline-block" },
+  ".cm-org-tag": { fontSize: "0.68em", fontWeight: "500", color: "var(--tag-color, var(--dim))", background: "color-mix(in srgb, var(--tag-bg, var(--active)) 55%, transparent)", borderRadius: "999px", padding: "0.1em 0.6em", marginLeft: "0.3em", verticalAlign: "0.18em", fontFamily: "var(--sans)", display: "inline-block" },
   ".cm-org-cookie": { fontSize: "0.75em", color: "var(--dim)", fontFamily: "var(--mono)" },
   ".cm-org-cookie-done": { color: "var(--done)" },
 
@@ -1462,13 +1465,13 @@ const theme = EditorView.theme({
   "div.cm-org-bibliography": { paddingLeft: "0.8em", fontStyle: "italic" },
   ".cm-org-cite-missing": { textDecoration: "underline wavy", textDecorationColor: "var(--todo)", textUnderlineOffset: "3px" },
   ".cm-org-ts": { fontFamily: "var(--mono)", fontSize: "0.82em", color: "var(--date)", background: "color-mix(in srgb, var(--date) 12%, transparent)", borderRadius: "var(--radius-sm)", padding: "0.1em 0.35em" },
-  ".cm-org-ts-inactive": { color: "var(--dim)", background: "var(--active)" },
+  ".cm-org-ts-inactive": { color: "var(--dim)", background: "color-mix(in srgb, var(--active) 55%, transparent)" },
   ".cm-org-fn": { color: "var(--link)", fontSize: "0.8em", verticalAlign: "0.3em" },
   ".cm-org-em-b": { fontWeight: "700" },
   ".cm-org-em-i": { fontStyle: "italic" },
   ".cm-org-em-u": { textDecoration: "underline" },
   ".cm-org-em-s": { textDecoration: "line-through", color: "var(--dim)" },
-  ".cm-org-em-v, .cm-org-em-c": { fontFamily: "var(--mono)", fontSize: "0.88em", background: "var(--active)", color: "var(--code)", borderRadius: "var(--radius-sm)", padding: "0.1em 0.3em" },
+  ".cm-org-em-v, .cm-org-em-c": { fontFamily: "var(--mono)", fontSize: "0.88em", background: "color-mix(in srgb, var(--active) 55%, transparent)", color: "var(--code)", borderRadius: "var(--radius-sm)", padding: "0.1em 0.3em" },
   ".cm-org-img img": { display: "block", maxWidth: "100%", maxHeight: "420px", borderRadius: "8px", margin: "8px 0" },
 
   // lists
@@ -1487,7 +1490,7 @@ const theme = EditorView.theme({
   ".cm-org-hr": { backgroundImage: "linear-gradient(var(--border), var(--border))", backgroundSize: "calc(100% - 72px) 1px", backgroundRepeat: "no-repeat", backgroundPosition: "center" },
 
   // blocks
-  ".cm-org-block": { background: "var(--panel)", borderLeft: "3px solid var(--border)" },
+  ".cm-org-block": { background: "color-mix(in srgb, var(--panel) 55%, transparent)", borderLeft: "3px solid var(--border)" },
   ".cm-org-block-code": { fontFamily: "var(--mono)", fontSize: "0.88em" },
   ".cm-org-block-quote, .cm-org-block-verse": { fontStyle: "italic", borderLeftColor: "var(--accent)", color: "color-mix(in srgb, var(--fg) 85%, var(--dim))" },
   ".cm-org-block-begin": { borderTopRightRadius: "var(--radius)", paddingTop: "0.2em", fontSize: "0.85em", color: "var(--dim)", fontFamily: "var(--mono)" },
