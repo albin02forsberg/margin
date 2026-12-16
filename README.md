@@ -171,6 +171,8 @@ undoes the last grade.
 
 <img src="docs/gifs/vim.gif" width="800" alt="Editing an org note with vim keys: search, change a word, add a checkbox line, delete and undo, save">
 
+See the [roadmap](docs/ROADMAP.md) for candidate big features.
+
 ## Install
 
 Download the latest build from
