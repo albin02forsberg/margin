@@ -1274,10 +1274,14 @@ fn ledger_year(s: State<App>, year: String) -> R<(Option<PathBuf>, Vec<ledger::Y
     Ok((p.exists().then_some(p), years))
 }
 
+/// C's ledger file (`ledger_file` under the notes folder, its date placeholders filled for now). Shared with the MCP server.
+fn ledger_path(c: &Config) -> R<PathBuf> {
+    capture_file(&c.notes(), &c.ledger_file, None, timeclock::now())
+}
+
 /// The ledger file's path and text ("" while it doesn't exist).
 fn ledger_text(s: &App) -> R<(PathBuf, String)> {
-    let c = s.cfg();
-    let p = capture_file(&c.notes(), &c.ledger_file, None, timeclock::now())?;
+    let p = ledger_path(&s.cfg())?;
     s.check(&p)?;
     let t = read_or_empty(&p)?;
     Ok((p, t))

@@ -3,7 +3,7 @@
 // (#930). JSON-RPC 2.0, one message per line; stdout carries only responses, anything else goes to stderr.
 
 use crate::config::Config;
-use crate::{ai, capture_file, check_in, embed, embed_backend, files_of, journal_file, journal_template_for, kw_of, new_day_file, notes, org, org_edit_op, range_report, retrieve, saved_profile, semantic_model, tc_of, timeclock, week_range, write_checked};
+use crate::{ai, capture_file, check_in, embed, embed_backend, files_of, journal_file, journal_template_for, kw_of, ledger, ledger_path, new_day_file, notes, org, org_edit_op, range_report, read_or_empty, retrieve, saved_profile, semantic_model, tc_of, timeclock, week_range, write_checked};
 use serde_json::{json, Value};
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
@@ -26,7 +26,7 @@ impl Ctx {
 }
 
 /// The tools that change notes or the time log; only listed and run with `mcp_write` on.
-const WRITE_TOOLS: [&str; 10] = ["create_note", "append_to_note", "add_task", "set_task_state", "set_task_properties", "append_to_journal", "clock_in", "clock_out", "take_break", "resume"];
+const WRITE_TOOLS: [&str; 11] = ["create_note", "append_to_note", "add_task", "set_task_state", "set_task_properties", "append_to_journal", "clock_in", "clock_out", "take_break", "resume", "add_ledger_entry"];
 
 /// Ready-made prompts (name, description, text) that clients offer as slash commands. The texts
 /// name tools that may be missing (older server, editing off), so each says what to do then.
@@ -103,7 +103,7 @@ pub fn handle(ctx: &Ctx, line: &str) -> Option<String> {
             "capabilities": { "tools": {}, "prompts": {} },
             "serverInfo": { "name": "margin", "version": env!("CARGO_PKG_VERSION") },
             "instructions": if load(ctx).mcp_write {
-                "Access to the user's Margin notes (org files), tasks and time log: read them, create notes, append to notes, add tasks, change task states, schedule tasks and set their deadline, priority, tags and effort, add to the journal, clock in and out and take or end a break."
+                "Access to the user's Margin notes (org files), tasks and time log: read them, create notes, append to notes, add tasks, change task states, schedule tasks and set their deadline, priority, tags and effort, add to the journal, add ledger entries, clock in and out and take or end a break."
             } else {
                 "Read-only access to the user's Margin notes (org files), tasks and time log."
             },
@@ -162,6 +162,10 @@ fn tools(c: &Config) -> Value {
         { "name": "agenda", "description": "What's on the agenda over FROM..TO (default today and the next 7 days, at most 62): overdue tasks first (when today is in the window), then per day the SCHEDULED and DEADLINE tasks, timestamped events and habits, with time, state, priority, effort, project, a blocked flag and path:line. Done tasks are left out.",
           "inputSchema": obj(json!({ "from": s("Start day: YYYY-MM-DD, or relative like -1 or +3 (default today)"), "to": s("End day, same forms (default FROM + 7 days)") }), &[]) },
     ]);
+    if ledger_file(c).is_ok_and(|p| p.is_file()) {
+        v.as_array_mut().unwrap().push(json!({ "name": "ledger_summary", "description": "A month of the Ledger: income, expenses and net per currency, totals per #category and @payee, the category budgets and what was used of them, and the entries (amounts negative for expenses). Entries count in the month of their own date.",
+            "inputSchema": obj(json!({ "month": s("YYYY-MM (default this month)"), "filter": s("Only entries with this #category or @payee (their first one, any case)") }), &[]) }));
+    }
     if c.ai_semantic {
         let k = json!({ "type": "integer", "description": "Max hits (default 10, max 50)" });
         let mut p = note["properties"].clone();
@@ -197,6 +201,8 @@ fn tools(c: &Config) -> Value {
             "inputSchema": obj(json!({ "note": s("What was done") }), &[]) }));
         w.push(json!({ "name": "take_break", "description": "Pause the running clock (a break); resume picks the same project and task up again.", "inputSchema": obj(json!({}), &[]) }));
         w.push(json!({ "name": "resume", "description": "End the break: clock in again on the project and task the break paused.", "inputSchema": obj(json!({}), &[]) }));
+        w.push(json!({ "name": "add_ledger_entry", "description": "Add an entry to the Ledger from a quick-add LINE, filed under its month (the ledger file is created if missing). Unsigned amounts are expenses, +amounts income; an entry without a #category gets the one of the last entry with the same @payee or text.",
+            "inputSchema": obj(json!({ "line": s("[YYYY-MM-DD] [+]AMOUNT [CUR] text, e.g. 12.50 lunch @anna #food or +1200 SEK salary") }), &["line"]) }));
     }
     v
 }
@@ -219,9 +225,15 @@ fn call(ctx: &Ctx, name: &str, args: &Value) -> Result<String, String> {
     }
     let root = c.notes();
     let rel = |p: &Path| p.strip_prefix(&root).unwrap_or(p).to_string_lossy().replace('\\', "/");
-    let notes_tool = write || matches!(name, "search_notes" | "read_note" | "list_notes" | "list_tasks" | "neighbors" | "read_journal" | "agenda" | "related_notes" | "search_by_meaning");
+    let notes_tool = write || matches!(name, "search_notes" | "read_note" | "list_notes" | "list_tasks" | "neighbors" | "read_journal" | "agenda" | "related_notes" | "search_by_meaning" | "ledger_summary");
     if notes_tool && !root.is_dir() {
         return Err(format!("the notes folder {} doesn't exist", root.display()));
+    }
+    // The ledger tools read one file: no scan.
+    match name {
+        "ledger_summary" => return ledger_summary(&c, &root, arg("month"), arg("filter")),
+        "add_ledger_entry" => return add_ledger_entry(&c, &root, arg("line").ok_or("line is required")?),
+        _ => {}
     }
     // The journal tools and create_note work on a path, not the scan: skip parsing the tree for them.
     let scan = notes_tool && !matches!(name, "read_journal" | "append_to_journal" | "create_note");
@@ -437,6 +449,64 @@ fn edit(c: &Config, root: &Path, all: &[Arc<org::OrgFile>], name: &str, args: &V
     // between write_checked's re-read and write_atomic's rename, where the last rename wins.
     write_checked(&f.path, new, Some(args.get("expect").and_then(Value::as_str).unwrap_or(&read)))?;
     Ok(done)
+}
+
+/// C's ledger file, when it's in the notes folder and not excluded from the AI.
+fn ledger_file(c: &Config) -> Result<PathBuf, String> {
+    let (root, p) = (c.notes(), ledger_path(c)?);
+    check_in(std::slice::from_ref(&root), &p).map_err(|_| format!("the ledger file {} isn't in the notes folder", p.display()))?;
+    if retrieve::excluded(&p, &root, &c.ai_exclude) {
+        return Err(format!("{} is excluded from the AI (ai_exclude)", c.ledger_file));
+    }
+    Ok(p)
+}
+
+/// MONTH (`YYYY-MM`, default this month) of the ledger as JSON, its totals and entries limited to FILTER
+/// (`#category` / `@payee`, the entry's first one); budgets always count the whole month.
+fn ledger_summary(c: &Config, root: &Path, month: Option<&str>, filter: Option<&str>) -> Result<String, String> {
+    let p = ledger_file(c)?;
+    let month = month.map_or_else(|| crate::today().format("%Y-%m").to_string(), str::to_string);
+    chrono::NaiveDate::parse_from_str(&format!("{month}-01"), "%Y-%m-%d").map_err(|_| format!("month must be YYYY-MM, not {month}"))?;
+    let keep: Box<dyn Fn(&ledger::Entry) -> bool> = match filter {
+        None => Box::new(|_| true),
+        Some(f) => {
+            let (want, name) = match (f.strip_prefix('#'), f.strip_prefix('@')) {
+                (Some(n), _) if !n.is_empty() => (true, n.to_lowercase()),
+                (_, Some(n)) if !n.is_empty() => (false, n.to_lowercase()),
+                _ => return Err(format!("filter must be a #category or an @payee, not {f}")),
+            };
+            Box::new(move |e| if want { e.category() } else { e.payee() }.is_some_and(|w| w.to_lowercase() == name))
+        }
+    };
+    let text = read_or_empty(&p)?;
+    let (all, _) = ledger::summarize(&text, &month, &c.ledger_currency);
+    // Other entries blanked, so line numbers stay the file's.
+    let kept: String = text.lines().map(|l| if ledger::parse_entry(l).is_some_and(|e| !keep(&e)) { "" } else { l }).collect::<Vec<_>>().join("\n");
+    let (totals, rows) = ledger::summarize(&kept, &month, &c.ledger_currency);
+    let m = |cents: i64| cents as f64 / 100.0;
+    let out = json!({
+        "path": p.strip_prefix(root).unwrap_or(&p).to_string_lossy().replace('\\', "/"), "month": month, "filter": filter,
+        "totals": totals.iter().map(|t| json!({ "currency": t.currency, "income": m(t.income), "expenses": m(t.expense), "net": m(t.net),
+            "categories": t.categories.iter().map(|(k, n)| json!({ "category": k, "amount": m(*n) })).collect::<Vec<_>>(),
+            "payees": t.payees.iter().map(|(k, n)| json!({ "payee": k, "amount": m(*n) })).collect::<Vec<_>>() })).collect::<Vec<_>>(),
+        "budgets": ledger::budgets(&c.ledger_budgets, &all, &c.ledger_currency).iter().map(|b| json!({ "category": b.category, "currency": b.currency, "budget": m(b.budget), "used": m(b.used) })).collect::<Vec<_>>(),
+        "entries": rows.iter().map(|r| json!({ "date": r.date, "amount": m(r.cents), "currency": r.currency, "text": r.text, "line": r.line + 1 })).collect::<Vec<_>>(),
+    });
+    Ok(serde_json::to_string_pretty(&out).unwrap())
+}
+
+/// Quick-add LINE to the ledger under its month, like the app's ledger_add (auto-category included), written with
+/// the changed-on-disk check against the text just read; a missing ledger file is created.
+fn add_ledger_entry(c: &Config, root: &Path, line: &str) -> Result<String, String> {
+    let p = ledger_file(c)?;
+    let read = read_or_empty(&p)?.replace("\r\n", "\n").replace('\r', "\n");
+    let mut e = ledger::parse_quick(line, crate::today(), &c.ledger_currency)?;
+    ledger::autocategory(&read, &mut e);
+    if let Some(dir) = p.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    write_checked(&p, ledger::add(&read, &e, &kw_of(c)), Some(&read)).map_err(|e| if e == "changed-on-disk" { "the ledger changed while writing: try again".into() } else { e })?;
+    Ok(format!("Added \"{}\" to {} under {}", ledger::format_entry(&e), p.strip_prefix(root).unwrap_or(&p).to_string_lossy().replace('\\', "/"), e.date.format("%Y-%m")))
 }
 
 /// Longest agenda window, in days.
@@ -874,6 +944,51 @@ mod tests {
         assert_eq!(tc_of(&load(&ctx), "Work").current(), None);
         assert_eq!(tool(&ctx, "take_break", json!({})), ("Not clocked in.".to_string(), false));
         assert!(d.join("data/work/.timelog.lock").exists());
+    }
+
+    #[test]
+    fn ledger_tools() {
+        let (d, ctx) = setup();
+        let ledger = d.join("notes/ledger.org");
+        let names = |ctx: &Ctx| rpc(ctx, "tools/list", json!({}))["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        // Write off: refused, nothing written; no ledger file: no summary tool.
+        assert!(!names(&ctx).iter().any(|n| n.starts_with("ledger") || n == "add_ledger_entry"));
+        assert!(tool(&ctx, "add_ledger_entry", json!({ "line": "12.50 lunch" })).0.contains("mcp_write") && !ledger.exists());
+        let mut c = Config::load(&ctx.cfg_path).unwrap();
+        (c.mcp_write, c.ledger_budgets) = (true, vec!["food=20".into()]);
+        std::fs::write(&ctx.cfg_path, toml::to_string(&c).unwrap()).unwrap();
+        // A bad line writes nothing.
+        let (e, err) = tool(&ctx, "add_ledger_entry", json!({ "line": "lunch 12.50" }));
+        assert!(err && e.contains("amount") && !ledger.exists(), "{e}");
+        assert_eq!(tool(&ctx, "add_ledger_entry", json!({ "line": "2026-03-05 12.50 lunch @anna #food" })), ("Added \"- 2026-03-05 -12.50 EUR lunch @anna #food\" to ledger.org under 2026-03".to_string(), false));
+        // Same payee: its category; income and another currency; a later month gets its own heading.
+        assert!(tool(&ctx, "add_ledger_entry", json!({ "line": "2026-03-06 8 coffee @Anna" })).0.ends_with("coffee @Anna #food\" to ledger.org under 2026-03"));
+        tool(&ctx, "add_ledger_entry", json!({ "line": "2026-03-31 +1000 salary" }));
+        tool(&ctx, "add_ledger_entry", json!({ "line": "2026-03-20 5 USD snack @bob" }));
+        tool(&ctx, "add_ledger_entry", json!({ "line": "2026-04-01 3 tea" }));
+        let text = std::fs::read_to_string(&ledger).unwrap();
+        assert!(text.starts_with("* 2026-03\n- 2026-03-05 -12.50 EUR lunch @anna #food\n- 2026-03-06 -8.00 EUR coffee @Anna #food\n") && text.contains("* 2026-04\n- 2026-04-01 -3.00 EUR tea"), "{text}");
+        assert!(names(&ctx).contains(&"ledger_summary".to_string()));
+        let sum = |args: Value| serde_json::from_str::<Value>(&tool(&ctx, "ledger_summary", args).0).unwrap();
+        let s = sum(json!({ "month": "2026-03" }));
+        assert_eq!((&s["totals"][0]["currency"], &s["totals"][0]["income"], &s["totals"][0]["expenses"], &s["totals"][0]["net"]), (&json!("EUR"), &json!(1000.0), &json!(-20.5), &json!(979.5)), "{s}");
+        assert_eq!(s["totals"][1]["currency"], "USD");
+        assert_eq!(s["totals"][0]["categories"][0], json!({ "category": null, "amount": 1000.0 }));
+        assert_eq!(s["budgets"], json!([{ "category": "food", "currency": "EUR", "budget": 20.0, "used": 20.5 }]));
+        assert_eq!((s["entries"].as_array().unwrap().len(), &s["entries"][0]["line"]), (4, &json!(2)));
+        // A filter narrows totals and entries (line numbers stay the file's), not the budgets.
+        let f = sum(json!({ "month": "2026-03", "filter": "@ANNA" }));
+        assert_eq!((&f["totals"][0]["net"], f["entries"].as_array().unwrap().len(), &f["entries"][1]["line"], &f["budgets"][0]["used"]), (&json!(-20.5), 2, &json!(3), &json!(20.5)), "{f}");
+        assert_eq!(sum(json!({ "month": "2026-03", "filter": "#food" }))["entries"].as_array().unwrap().len(), 2);
+        assert!(tool(&ctx, "ledger_summary", json!({ "filter": "food" })).1);
+        assert!(tool(&ctx, "ledger_summary", json!({ "month": "March" })).1);
+        // Excluded from the AI: hidden, refused, untouched.
+        c.ai_exclude.push("ledger.org".into());
+        std::fs::write(&ctx.cfg_path, toml::to_string(&c).unwrap()).unwrap();
+        assert!(!names(&ctx).contains(&"ledger_summary".to_string()));
+        assert!(tool(&ctx, "ledger_summary", json!({})).0.contains("ai_exclude"));
+        assert!(tool(&ctx, "add_ledger_entry", json!({ "line": "1 x" })).0.contains("ai_exclude"));
+        assert_eq!(std::fs::read_to_string(&ledger).unwrap(), text);
     }
 
     #[test]
