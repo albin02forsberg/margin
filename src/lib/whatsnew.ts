@@ -11,4 +11,6 @@ export function notesToShow(raw: string | null, version: string): Notes | null {
 }
 
 export const notesTitle = (n: Notes) => `What's new in ${n.to}${n.from ? ` (from ${n.from})` : ""}`;
-export const notesText = (n: Notes) => `${notesTitle(n)}\n\n${n.body.trim()}\n`;
+/** The changelog without the nightly build's "Untested build of main at <sha>…" first line. */
+export const notesBody = (n: Notes) => n.body.replace(/^\s*Untested build of main\b[^\n]*\n?/, "").trim();
+export const notesText = (n: Notes) => `${notesTitle(n)}\n\n${notesBody(n)}\n`;

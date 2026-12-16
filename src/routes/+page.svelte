@@ -47,6 +47,7 @@
   import FormulaDialog from "$lib/FormulaDialog.svelte";
   import Drill from "$lib/Drill.svelte";
   import Metrics from "$lib/Metrics.svelte";
+  import WhatsNew from "$lib/WhatsNew.svelte";
   import Rhythm from "$lib/Rhythm.svelte";
   import Activity from "$lib/Activity.svelte";
   import { due as drillDue, grade as drillGrade, propValue as drillProps, type Card } from "$lib/drill";
@@ -60,7 +61,7 @@
   import { buildOutline, headingAt, type OutlineItem } from "$lib/outline";
   import { chatContext, mergeSources, type ToolEvent } from "$lib/chatctx";
   import { bugReportUrl, isError, osName } from "$lib/bugreport";
-  import { notesText, notesTitle, notesToShow, type Notes } from "$lib/whatsnew";
+  import { notesBody, notesTitle, notesToShow, type Notes } from "$lib/whatsnew";
   import { feedsBlocked, feedsDue } from "$lib/feeds";
   import { dayTime, focusLeft, naive, overLong, parseWhen, worked, type WeekDay } from "$lib/clock";
   import { shutdownKeys, shutdownTasks, summarise, type ShutdownAction } from "$lib/shutdown";
@@ -138,6 +139,7 @@
   let formulaDialog = $state<FormulaDialog>();
   let drill = $state<Drill>();
   let metrics = $state<Metrics>();
+  let whatsNewDlg = $state<WhatsNew>();
   let rhythm = $state<Rhythm>();
   let activity = $state<Activity>();
   let mode = $state("normal");
@@ -2202,7 +2204,7 @@
   /** The minute tick's background fetch: when `feeds_auto_hours` is up, nothing is open and none runs; a failure waits for the next interval. */
   async function autoFeeds() {
     const h = cfg?.config?.feeds_auto_hours;
-    if (feedsBusy || !h || picker?.isOpen() || menu?.isOpen() || taskDialog?.isOpen() || tableDialog?.isOpen() || formulaDialog?.isOpen() || drill?.isOpen() || metrics?.isOpen() || rhythm?.isOpen() || activity?.isOpen()) return;
+    if (feedsBusy || !h || picker?.isOpen() || menu?.isOpen() || taskDialog?.isOpen() || tableDialog?.isOpen() || formulaDialog?.isOpen() || drill?.isOpen() || metrics?.isOpen() || whatsNewDlg?.isOpen() || rhythm?.isOpen() || activity?.isOpen()) return;
     const last = await call<number | null>("feeds_last");
     if (!feedsDue(Math.max(last ?? 0, feedsTried / 1000), h, Date.now() / 1000)) return;
     feedsBusy = true;
@@ -3887,10 +3889,10 @@
   /** Look for a newer release. QUIET (at startup) only mentions it; otherwise offer to install and restart. */
   let version = $state("");
 
-  /** Open release notes (read-only tab) and keep them for "Show what's new". */
+  /** Show release notes in a modal and keep them for "Show what's new". */
   async function showNotes(n: Notes) {
     store("last-notes", JSON.stringify(n));
-    await openReport("report:whatsnew", notesTitle(n), notesText(n));
+    await whatsNewDlg!.open(notesTitle(n), notesBody(n));
   }
   async function whatsNew() {
     const n = notesToShow(stored("last-notes", "null"), version);
@@ -4330,7 +4332,7 @@
   const closeDrawer = () => { showGraph = showBacklinks = showChat = showOutline = false; peek = null; };
 
   function onKey(e: KeyboardEvent) {
-    if (picker?.isOpen() || menu?.isOpen() || taskDialog?.isOpen() || tableDialog?.isOpen() || formulaDialog?.isOpen() || drill?.isOpen() || metrics?.isOpen() || rhythm?.isOpen() || activity?.isOpen()) return;
+    if (picker?.isOpen() || menu?.isOpen() || taskDialog?.isOpen() || tableDialog?.isOpen() || formulaDialog?.isOpen() || drill?.isOpen() || metrics?.isOpen() || whatsNewDlg?.isOpen() || rhythm?.isOpen() || activity?.isOpen()) return;
     const inEditor = isText(tab) && view.contentDOM.contains(e.target as Node);
     if (peek && (e.key === "Escape" || e.key === "Enter") && (e.target as Element).closest?.(".peek")) { e.preventDefault(); e.stopPropagation(); closePeek(e.key === "Enter"); return; }
     if (e.key === "Escape" && !inEditor && drawerOpen()) { closeDrawer(); e.preventDefault(); return; }
@@ -4846,6 +4848,7 @@
 <FormulaDialog bind:this={formulaDialog} />
 <Drill bind:this={drill} />
 <Metrics bind:this={metrics} />
+<WhatsNew bind:this={whatsNewDlg} />
 <Rhythm bind:this={rhythm} />
 <Activity bind:this={activity} />
 

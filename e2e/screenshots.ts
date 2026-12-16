@@ -3,7 +3,7 @@
 // assembled by ffmpeg). `npm run screenshots` (under `xvfb-run` without a display; CI: the
 // manual "Screenshots" workflow). All content below is made up.
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -361,6 +361,15 @@ async function pngs() {
     await browser.$(".cm-diagram svg").waitForDisplayed({ timeout: 20_000 });
     await shot("mermaid");
     await open("Orchard platform", "orchard.org");
+  }
+
+  if (want("whatsnew")) { // #1491: the changelog modal after an update
+    const { version } = JSON.parse(readFileSync(join(import.meta.dirname, "../src-tauri/tauri.conf.json"), "utf8"));
+    await browser.execute((v) => localStorage.setItem("last-notes", JSON.stringify({ from: "0.1.0", to: v, body: "### Features\n- Zoom the editor with Ctrl+scroll\n- What's new now opens as a dialog\n\n### Fixes\n- Agenda keeps its scroll position" })), version);
+    await command("Show what's new");
+    await browser.$(".whatsnew").waitForDisplayed();
+    await shot("whatsnew");
+    await browser.keys(Key.Escape);
   }
 
   if (want("wide-table")) { // #1212

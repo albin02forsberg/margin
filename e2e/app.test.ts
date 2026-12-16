@@ -42,8 +42,11 @@ describe("Margin", () => {
     const { version } = JSON.parse(readFileSync(join(import.meta.dirname, "../src-tauri/tauri.conf.json"), "utf8"));
     await browser.execute((v) => localStorage.setItem("last-notes", JSON.stringify({ from: "0.0.1", to: v, body: "### Features\n- zoom" })), version);
     await palette("Show what's new");
-    await find(".tabs .tab.cur", `What's new in ${version}`);
-    await (await browser.$(".tabs .tab.cur .x")).click();
+    await find(".whatsnew h2", `What's new in ${version}`);
+    await find(".whatsnew .body", "- zoom");
+    await browser.keys(Key.Escape);
+    await browser.waitUntil(async () => (await browser.$$(".whatsnew").length) === 0);
+    assert.equal((await texts(".tabs .tab")).some((t) => t.includes("What's new")), false);
   });
 
   it("opens a note with Ctrl+P, edits and saves it", async () => {
