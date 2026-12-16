@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { EditorSelection, EditorState, Text } from "@codemirror/state";
-import { bufferPos, lineCol, parseWordGoal, selectionWords, wordCount, wordsLabel } from "./words.ts";
+import { bufferPos, countSummary, formatCountSummary, lineCol, parseWordGoal, selectionWords, wordCount, wordsLabel } from "./words.ts";
 
 test("selectionWords sums every non-empty range (#1179)", () => {
   const mk = (...rs: [number, number][]) => EditorState.create({
@@ -71,6 +71,20 @@ test("bufferPos: All / Top / Bot / percent like the Emacs mode-line", () => {
   assert.equal(bufferPos(999.5, 500, 1500), "Bot"); // 1px tolerance
   assert.equal(bufferPos(500, 500, 1500), "50%");
   assert.equal(bufferPos(333, 500, 1500), "33%");
+});
+
+test("countSummary: selection ranges, note, narrowed range (#1495)", () => {
+  const mk = (doc: string, ...rs: [number, number][]) => EditorState.create({
+    doc, selection: EditorSelection.create(rs.map(([a, b]) => EditorSelection.range(a, b))),
+    extensions: EditorState.allowMultipleSelections.of(true),
+  });
+  const d = "one two\nthree\nfour 😀 åäö\n";
+  assert.deepEqual(countSummary(mk(d, [0, 0])), { scope: "Note", lines: 3, words: 5, chars: 25 });
+  assert.deepEqual(countSummary(mk(d, [0, 0]), false, { from: 8, to: 13 }), { scope: "Note", lines: 1, words: 1, chars: 5 });
+  assert.deepEqual(countSummary(mk(d, [0, 3], [8, 13])), { scope: "Selection", lines: 2, words: 2, chars: 8 });
+  assert.deepEqual(countSummary(mk("", [0, 0])), { scope: "Note", lines: 0, words: 0, chars: 0 });
+  assert.equal(formatCountSummary({ scope: "Selection", lines: 1, words: 1, chars: 1304 }), "Selection: 1 line, 1 word, 1,304 characters");
+  assert.equal(formatCountSummary({ scope: "Note", lines: 0, words: 2, chars: 1 }), "Note: 0 lines, 2 words, 1 character");
 });
 
 test("wordCount skips org blocks and comments (#1494)", () => {

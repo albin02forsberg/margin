@@ -27,6 +27,28 @@ export function selectionWords(s: { selection: { ranges: readonly { from: number
   return rs.length ? rs.reduce((n, r) => n + wordCount(s.sliceDoc(r.from, r.to), org), 0) : undefined;
 }
 
+type SelState = { selection: { ranges: readonly { from: number; to: number; empty: boolean }[] }; doc: { length: number }; sliceDoc(from: number, to: number): string };
+
+/** Lines (per text, a trailing newline is no extra line), words and characters (code points) of the non-empty selection
+ *  ranges of S summed, else of the whole doc or the NARROWed range (#1495). */
+export function countSummary(s: SelState, org = false, narrow?: { from: number; to: number } | null) {
+  const rs = s.selection.ranges.filter((r) => !r.empty);
+  const parts = (rs.length ? rs : [narrow ?? { from: 0, to: s.doc.length }]).map((r) => s.sliceDoc(r.from, r.to));
+  const lines = (t: string) => (t ? t.replace(/\n$/, "").split("\n").length : 0);
+  return {
+    scope: rs.length ? "Selection" : "Note",
+    lines: parts.reduce((n, t) => n + lines(t), 0),
+    words: parts.reduce((n, t) => n + wordCount(t, org), 0),
+    chars: parts.reduce((n, t) => n + [...t].length, 0),
+  };
+}
+
+/** "Selection: 1 line, 3 words, 1,304 characters". */
+export function formatCountSummary(c: ReturnType<typeof countSummary>) {
+  const u = (n: number, w: string) => `${n.toLocaleString("en-US")} ${w}${n === 1 ? "" : "s"}`;
+  return `${c.scope}: ${u(c.lines, "line")}, ${u(c.words, "word")}, ${u(c.chars, "character")}`;
+}
+
 /** `#+WORDGOAL: N` from the first 30 lines of TEXT; 0 when absent or not a positive integer. */
 export function parseWordGoal(text: string) {
   for (const l of text.split("\n", 30)) { const m = /^\s*#\+WORDGOAL:\s*(\d+)\s*$/i.exec(l); if (m) return +m[1]; }
