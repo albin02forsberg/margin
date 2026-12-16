@@ -1,10 +1,14 @@
 <script lang="ts">
-  import { hm, type WeekDay } from "./clock";
+  import { hm, isoToday, type WeekDay } from "./clock";
 
   /** Hours worked per day of WEEK (from `tc_dashboard`), with expected hours and time off; HEIGHT of the plot in px. */
   let { week, height = 150 }: { week: WeekDay[]; height?: number } = $props();
   const max = $derived(Math.max(1, ...week.map((w) => Math.max(w.hours, w.expected, w.leave_hours))));
-  const todayIso = $derived(new Date().toLocaleDateString("sv-SE"));
+  let todayIso = $state(isoToday());
+  $effect(() => {
+    const t = setInterval(() => (todayIso = isoToday()), 60_000);
+    return () => clearInterval(t);
+  });
   const dayName = (s: string) => new Date(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10)).toLocaleDateString(undefined, { weekday: "short" });
 </script>
 
