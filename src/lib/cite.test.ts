@@ -18,6 +18,14 @@ test("bibKeywords: the note's #+BIBLIOGRAPHY: lines only", () => {
   assert.equal(bibKeywords(["#+begin_example", "#+bibliography: x.bib", "#+END_EXAMPLE", "#+bibliography: y.bib", "#+begin_src", "#+bibliography: z.bib"]), "#+bibliography: y.bib");
 });
 
+test("bibKeywords: delimiter edits that keep the keyword text are no-ops (#1489)", () => {
+  const a = ["#+bibliography: a.bib", "#+begin_src python", "x", "#+end_src"];
+  assert.equal(bibKeywords(a), bibKeywords(["#+bibliography: a.bib", "#+begin_src js", "x", "#+end_src"]));
+  assert.notEqual(bibKeywords(a), bibKeywords([...a, "#+bibliography: b.bib"]));
+  const w = ["#+begin_src", "#+bibliography: a.bib", "#+end_src"];
+  assert.notEqual(bibKeywords(w), bibKeywords(w.slice(1, 2)));
+});
+
 test("citeAt: the key under the column, else the cite's first key", () => {
   const l = "x [cite:see @a p. 3;@b] y";
   assert.equal(citeAt(l, l.indexOf("@b") + 1), "b");
