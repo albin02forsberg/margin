@@ -3,12 +3,20 @@ const WORD = /[\p{L}\p{N}]/u;
 /** Words in TEXT: whitespace-separated tokens with a letter or digit. For ORG, skip planning lines, drawers, src/example/comment/export
  *  blocks, `# comment` lines, `#+KEY:` names, and trailing `:tags:` on headings (a TODO keyword still counts). */
 export function wordCount(text: string, org = false) {
-  let n = 0, drawer = false, block = false;
-  for (let line of text.split("\n")) {
+  let n = 0, drawer = false, block: RegExp | null = null;
+  const lines = text.split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    let line = lines[i];
     if (org) {
       const t = line.trim();
-      if (block) { block = !/^#\+end_\w+/i.test(t); continue; }
-      if (/^#\+begin_(src|example|comment|export)\b/i.test(t)) { block = true; continue; }
+      if (block) { if (block.test(t)) block = null; continue; }
+      const b = /^#\+begin_(src|example|comment|export)\b/i.exec(t);
+      if (b) {
+        // only a block closed by its own #+end_<name> hides text; an unterminated one counts as prose
+        const end = new RegExp(`^#\\+end_${b[1]}\\s*$`, "i");
+        if (lines.slice(i + 1).some((l) => end.test(l.trim()))) block = end;
+        continue;
+      }
       if (/^#\+(begin|end)_\w+/i.test(t) || /^#(\s|$)/.test(t)) continue;
       if (drawer) { drawer = !/^:END:$/i.test(t); continue; }
       if (/^:[\w-]+:$/.test(t) && !/^:END:$/i.test(t)) { drawer = true; continue; }
