@@ -72,3 +72,11 @@ test("bufferPos: All / Top / Bot / percent like the Emacs mode-line", () => {
   assert.equal(bufferPos(500, 500, 1500), "50%");
   assert.equal(bufferPos(333, 500, 1500), "33%");
 });
+
+test("wordCount skips org blocks and comments (#1494)", () => {
+  assert.equal(wordCount("one\n#+begin_src js\nlet a = 1;\n:END:\n#+end_src\ntwo\n# a comment\nthree", true), 3);
+  assert.equal(wordCount("#+BEGIN_EXAMPLE\nx y\n#+END_EXAMPLE\n#+begin_comment\nz\n#+end_comment\n#+begin_export html\n<b>\n#+end_export\nok", true), 1);
+  assert.equal(wordCount("#+begin_quote\nsaid so\n#+end_quote\n#hashtag word\n#", true), 4);
+  assert.equal(wordCount("a\n#+begin_src\nb c\nd", true), 1); // unterminated
+  assert.equal(wordCount("#+begin_src\nb c\n# d", false), 4);
+});

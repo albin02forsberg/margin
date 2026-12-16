@@ -18,7 +18,8 @@ the editor has vim keys.
   templates folder overrides it for that weekday. Set a word goal with
   `#+WORDGOAL: 1500` at the top of any org note, or `journal_word_goal`
   (Settings) for every journal day: the status bar then reads
-  `812 / 1500 words` and turns accent-coloured once reached. `Space n k` carries
+  `812 / 1500 words` and turns accent-coloured once reached (the count skips
+  src/example/comment/export blocks, `# comment` lines, drawers and keywords). `Space n k` carries
   over the previous entry's open items: unchecked `- [ ]` items and TODO
   subtrees (not done or `:ARCHIVE:`) move under `* Carried over from <date>`
   in today's entry; `Space n u` puts them back. `Space t R` asks Week,
