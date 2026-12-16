@@ -1,12 +1,15 @@
 const WORD = /[\p{L}\p{N}]/u;
 
-/** Words in TEXT: whitespace-separated tokens with a letter or digit. For ORG, skip planning lines, drawers and
- *  `#+KEY:` names, and trailing `:tags:` on headings (a TODO keyword still counts). */
+/** Words in TEXT: whitespace-separated tokens with a letter or digit. For ORG, skip planning lines, drawers, src/example/comment/export
+ *  blocks, `# comment` lines, `#+KEY:` names, and trailing `:tags:` on headings (a TODO keyword still counts). */
 export function wordCount(text: string, org = false) {
-  let n = 0, drawer = false;
+  let n = 0, drawer = false, block = false;
   for (let line of text.split("\n")) {
     if (org) {
       const t = line.trim();
+      if (block) { block = !/^#\+end_\w+/i.test(t); continue; }
+      if (/^#\+begin_(src|example|comment|export)\b/i.test(t)) { block = true; continue; }
+      if (/^#\+(begin|end)_\w+/i.test(t) || /^#(\s|$)/.test(t)) continue;
       if (drawer) { drawer = !/^:END:$/i.test(t); continue; }
       if (/^:[\w-]+:$/.test(t) && !/^:END:$/i.test(t)) { drawer = true; continue; }
       if (/^(SCHEDULED|DEADLINE|CLOSED):/.test(t)) continue;
