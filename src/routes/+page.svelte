@@ -17,7 +17,7 @@
   import { babelJob, resultsChange, shellVars, tangleFiles } from "$lib/babel";
   import { svgs } from "$lib/diagram";
   import { accepted, changeLabel, hitKey, type Hit as ReplaceHit } from "$lib/replace";
-  import { bibKeywords, citeText, isBibKeyword, type BibEntry } from "$lib/cite";
+  import { affectsBibKeywords, bibKeywords, citeText, type BibEntry } from "$lib/cite";
   import { bareTitle, bracketRetitle, expandLink, findTarget, fuzzyTarget, hereLink, linkAbbrevs, linkHeadings, linkTarget, peekBuffer, peekTarget, retitlePlan, splitTarget } from "$lib/links";
   import { carryEntry, extractOpen } from "$lib/carryover";
   import { doneLog } from "$lib/donelog";
@@ -354,9 +354,9 @@
     });
   }
 
-  /** Whether a line of DOC in FROM..TO is a `#+BIBLIOGRAPHY:` line (#1358). */
+  /** Whether a line of DOC in FROM..TO is a `#+BIBLIOGRAPHY:` line or block delimiter (#1358, #1486). */
   function touchesBibKeyword(doc: EditorState["doc"], from: number, to: number) {
-    for (let n = doc.lineAt(from).number, last = doc.lineAt(to).number; n <= last; n++) if (isBibKeyword(doc.line(n).text)) return true;
+    for (let n = doc.lineAt(from).number, last = doc.lineAt(to).number; n <= last; n++) if (affectsBibKeywords(doc.line(n).text)) return true;
     return false;
   }
 
