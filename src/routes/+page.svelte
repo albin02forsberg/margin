@@ -71,7 +71,7 @@
   import { dropWorkspace, parseWorkspaces, putWorkspace, renameInWorkspaces, workspaceName, type Workspaces } from "$lib/workspaces";
   import { parseFolds, putFolds } from "$lib/folds";
   import { nextZoom, parseZoom, wheelZoom } from "$lib/zoom";
-  import { bufferPos, lineCol, parseWordGoal, wordCount, wordsLabel } from "$lib/words";
+  import { bufferPos, lineCol, parseWordGoal, selectionWords, wordCount, wordsLabel } from "$lib/words";
   import { pushCapped, serial, stale } from "$lib/undo";
   import { MENUS } from "$lib/menubar";
   import { windowTitle } from "$lib/wintitle";
@@ -284,15 +284,15 @@
   function countWords(s: EditorState, docChanged = true, now = false) {
     if (view && s !== view.state) return; // the unfocused pane
     pos = lineCol(s.doc, s.selection.main.head);
-    const key = tabs[cur]?.key, r = s.selection.main;
+    const key = tabs[cur]?.key;
     if (now || key !== wordsKey) { wordsKey = key; clearTimeout(wordsTimer); wordsTimer = undefined; recount(s, docChanged); }
-    else if (docChanged || !r.empty) { clearTimeout(wordsTimer); wordsTimer = setTimeout(() => { wordsTimer = undefined; if (view && tabs[cur]?.key === wordsKey) recount(view.state, true); }, 200); }
+    else if (docChanged || s.selection.ranges.some((r) => !r.empty)) { clearTimeout(wordsTimer); wordsTimer = setTimeout(() => { wordsTimer = undefined; if (view && tabs[cur]?.key === wordsKey) recount(view.state, true); }, 200); }
     else if (!wordsTimer) recount(s, false);
     narrowed = ed.narrowedTo(s);
     syncOutline(s, docChanged);
   }
   function recount(s: EditorState, docChanged: boolean) {
-    const t = tabs[cur], org = !t?.path || /\.org(_archive)?$/.test(t.path), r = s.selection.main;
+    const t = tabs[cur], org = !t?.path || /\.org(_archive)?$/.test(t.path);
     const nr = ed.narrowedRange(s), rk = nr ? `${nr.from}-${nr.to}` : "";
     if (docChanged || rk !== docWordsRange) {
       docWordsRange = rk;
@@ -300,7 +300,7 @@
       docWords = wordCount(nr ? s.sliceDoc(nr.from, nr.to) : all, org);
       docGoal = !org || nr ? 0 : parseWordGoal(all) || (t?.path && cfg && t.path.includes(sep() + cfg.config.daily_dir + sep()) ? +cfg.config.journal_word_goal || 0 : 0);
     }
-    words = wordsLabel(docWords, r.empty ? undefined : wordCount(s.sliceDoc(r.from, r.to), org), nr ? "heading" : "", docGoal);
+    words = wordsLabel(docWords, selectionWords(s, org), nr ? "heading" : "", docGoal);
     wordsDone = docGoal > 0 && docWords >= docGoal;
   }
 

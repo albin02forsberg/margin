@@ -18,6 +18,12 @@ export function wordCount(text: string, org = false) {
   return n;
 }
 
+/** Words in every non-empty selection range of S (vim visual-block, multiple cursors); undefined when nothing is selected. */
+export function selectionWords(s: { selection: { ranges: readonly { from: number; to: number; empty: boolean }[] }; sliceDoc(from: number, to: number): string }, org = false) {
+  const rs = s.selection.ranges.filter((r) => !r.empty);
+  return rs.length ? rs.reduce((n, r) => n + wordCount(s.sliceDoc(r.from, r.to), org), 0) : undefined;
+}
+
 /** `#+WORDGOAL: N` from the first 30 lines of TEXT; 0 when absent or not a positive integer. */
 export function parseWordGoal(text: string) {
   for (const l of text.split("\n", 30)) { const m = /^\s*#\+WORDGOAL:\s*(\d+)\s*$/i.exec(l); if (m) return +m[1]; }

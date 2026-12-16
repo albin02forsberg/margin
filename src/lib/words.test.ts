@@ -1,7 +1,19 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { Text } from "@codemirror/state";
-import { bufferPos, lineCol, parseWordGoal, wordCount, wordsLabel } from "./words.ts";
+import { EditorSelection, EditorState, Text } from "@codemirror/state";
+import { bufferPos, lineCol, parseWordGoal, selectionWords, wordCount, wordsLabel } from "./words.ts";
+
+test("selectionWords sums every non-empty range (#1179)", () => {
+  const mk = (...rs: [number, number][]) => EditorState.create({
+    doc: "one two three\nfour five six\nseven",
+    selection: EditorSelection.create(rs.map(([a, b]) => EditorSelection.range(a, b))),
+    extensions: EditorState.allowMultipleSelections.of(true),
+  });
+  assert.equal(selectionWords(mk([0, 0])), undefined);
+  assert.equal(selectionWords(mk([0, 7])), 2);
+  assert.equal(selectionWords(mk([0, 7], [14, 18], [30, 30])), 3); // block over two lines + an empty cursor
+  assert.equal(selectionWords(mk([3, 3], [30, 30])), undefined);
+});
 
 test("lineCol: 1-based line and column of the cursor", () => {
   const doc = Text.of(["* Heading", "", "body text"]);
