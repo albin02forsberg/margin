@@ -109,7 +109,7 @@
   $effect(() => ed.setVimInit(cfg?.config.vim_init ?? ""));
   // Citation chips, completion and peek (#1335): re-read the bibliography when its setting changes, a note opens or an edit
   // touches its `#+BIBLIOGRAPHY:` lines (#1358, bumps bibRev), not per keystroke. Stale replies are dropped.
-  let bibRev = $state(0), bibSeq = 0;
+  let bibRev = $state(0), bibSeq = 0, bibSent = ""; // BIBSENT: the keyword text last sent, so no-op delimiter edits skip the refresh (#1489)
   $effect(() => {
     void cfg?.config.bibliography_file, bibRev;
     const path = tab?.kind === "file" ? tab.path : undefined, n = ++bibSeq;
@@ -339,7 +339,11 @@
       onChange: (u) => {
         const t = tabs.find((x) => x.key === key);
         if (t?.kind === "file") remapCrypt(t.path, u); // synced edits move its headings too
-        if (t && t === tab) u.changes.iterChangedRanges((fa, ta, fb, tb) => { if (touchesBibKeyword(u.startState.doc, fa, ta) || touchesBibKeyword(u.state.doc, fb, tb)) bibRev++; });
+        if (t && t === tab) {
+          let hit = false;
+          u.changes.iterChangedRanges((fa, ta, fb, tb) => { hit ||= touchesBibKeyword(u.startState.doc, fa, ta) || touchesBibKeyword(u.state.doc, fb, tb); });
+          if (hit && bibKeywords(u.state.doc.iterLines()) !== bibSent) bibRev++;
+        }
         if (syncing) return;
         if (t?.crypt) t.dirty = true; // a decrypted tab only saves on :w (cryptSave)
         if (t?.kind !== "file") return;
