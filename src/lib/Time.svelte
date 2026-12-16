@@ -16,7 +16,7 @@
   import { tick } from "svelte";
   import WeekBars from "./WeekBars.svelte";
   import BudgetBar from "./BudgetBar.svelte";
-  import { worked } from "./clock";
+  import { worked, isoToday, nextDay } from "./clock";
 
   let { api, active, reload }: { api: TimeApi; active: boolean; reload: number } = $props();
   let d = $state<any>(null);
@@ -25,15 +25,26 @@
   async function refresh() {
     d = await invoke("tc_dashboard");
   }
+  // Today ticks (midnight, laptop sleep); the day view follows it unless the user browsed to another day.
+  let todayIso = $state(isoToday());
+  function tickToday() {
+    const t = isoToday();
+    if (t === todayIso) return;
+    day = nextDay(day, todayIso, t);
+    todayIso = t;
+  }
   $effect(() => {
     void reload;
     if (!active) return;
+    tickToday();
     api.act(refresh);
-    const t = setInterval(() => api.act(refresh), 30_000);
-    return () => clearInterval(t);
+    const t = setInterval(() => { tickToday(); api.act(refresh); }, 30_000);
+    document.addEventListener("visibilitychange", tickToday);
+    window.addEventListener("focus", tickToday);
+    return () => { clearInterval(t); document.removeEventListener("visibilitychange", tickToday); window.removeEventListener("focus", tickToday); };
   });
   // Suggestions for DAY from ActivityWatch or the built-in watcher (SOURCE): null when off; errors show as a hint, not a flash.
-  let day = $state(new Date().toLocaleDateString("sv-SE"));
+  let day = $state(isoToday());
   let sugg = $state<Suggestion[] | null>(null);
   let source = $state("ActivityWatch");
   let awError = $state("");
@@ -69,7 +80,6 @@
   const dayName = (s: string) => new Date(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10)).toLocaleDateString(undefined, { weekday: "short" });
   const weekTotal = $derived(d ? d.week.reduce((s: number, w: any) => s + w.hours, 0) : 0);
   const weekExpected = $derived(d ? d.week.reduce((s: number, w: any) => s + w.expected, 0) : 0);
-  const todayIso = $derived(new Date().toLocaleDateString("sv-SE"));
   const work = $derived(d ? worked(d.week, todayIso) : null);
   const projTotal = $derived(d ? d.projects.reduce((s: number, p: any) => s + p.worked, 0) : 0);
   const signed = (h: number) => `${h >= 0 ? "+" : "−"}${hm(Math.abs(h))}`;

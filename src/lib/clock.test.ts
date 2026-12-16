@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { worked, parseWhen, naive, dayTime, inactiveStamp, focusLeft, overLong } from "./clock.ts";
+import { worked, parseWhen, naive, dayTime, inactiveStamp, focusLeft, overLong, nextDay } from "./clock.ts";
 
 test("focus countdown: minutes to the break, due once reached, empty when off", () => {
   const now = new Date(2026, 9, 13, 10, 0, 30);
@@ -53,4 +53,9 @@ test("overLong: the running session has passed max_session_hours", () => {
   assert.equal(overLong("2026-10-13T09:00:00", 2.5, now), true);
   assert.equal(overLong("2026-10-13T08:00:00", 0, now), false); // off
   assert.equal(overLong(null, 4, now), false);
+});
+
+test("midnight rollover: today's view follows, a browsed day stays", () => {
+  assert.equal(nextDay("2026-10-13", "2026-10-13", "2026-10-14"), "2026-10-14");
+  assert.equal(nextDay("2026-10-10", "2026-10-13", "2026-10-14"), "2026-10-10");
 });

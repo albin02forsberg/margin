@@ -57,3 +57,8 @@ export function dayTime(day: string, v: string): string | null {
   const m = v.trim().match(/^(\d{1,2}):?(\d\d)$/);
   return m && +m[1] < 24 && +m[2] < 60 ? `${day}T${m[1].padStart(2, "0")}:${m[2]}:00` : null;
 }
+
+/** Today's date as YYYY-MM-DD (local). */
+export const isoToday = () => new Date().toLocaleDateString("sv-SE");
+/** The day to show after midnight rolled TODAY over from PREV: follows when DAY was today, stays on a browsed day. */
+export const nextDay = (day: string, prev: string, today: string) => (day === prev ? today : day);
