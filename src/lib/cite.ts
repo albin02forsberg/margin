@@ -43,8 +43,17 @@ export function chip(keys: string[], bib: Map<string, BibEntry>): { text: string
   return { text, missing: keys.some((k) => !bib.has(k)) };
 }
 
-/** A note's `#+BIBLIOGRAPHY:` lines from LINES (#1358), joined: what `bib_entries` needs, cheaper to send than the buffer. */
-export const bibKeywords = (lines: Iterable<string>) => [...lines].filter(isBibKeyword).join("\n");
+/** A note's `#+BIBLIOGRAPHY:` lines from LINES (#1358; none inside `#+begin_*` blocks), joined: what `bib_entries` needs, cheaper to send than the buffer. */
+export function bibKeywords(lines: Iterable<string>) {
+  const out: string[] = [];
+  let block = false;
+  for (const l of lines) {
+    if (/^\s*#\+begin_/i.test(l)) block = true;
+    else if (/^\s*#\+end_/i.test(l)) block = false;
+    else if (!block && isBibKeyword(l)) out.push(l);
+  }
+  return out.join("\n");
+}
 export const isBibKeyword = (line: string) => /^\s*#\+bibliography:/i.test(line);
 
 /** A `#+PRINT_BIBLIOGRAPHY:` line (#1336): shown as the note's cited entries, expanded only at export, never written. */

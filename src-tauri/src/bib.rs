@@ -207,11 +207,21 @@ pub fn entries_from(file: &str) -> Result<Vec<BibEntry>, String> {
 }
 
 /// The files named by TEXT's `#+BIBLIOGRAPHY:` lines (org-cite: repeatable, one file each, quotes stripped),
-/// `~` expanded, relative ones against DIR (the note's folder; none = skipped).
+/// `~` expanded, relative ones against DIR (the note's folder; none = skipped). Lines inside `#+begin_*` blocks don't count.
 pub fn note_bib_paths(text: &str, dir: Option<&Path>) -> Vec<PathBuf> {
+    let mut block = false;
     text.lines()
         .filter_map(|l| {
             let l = l.trim_start();
+            let is = |p: &str| l.get(..p.len()).is_some_and(|k| k.eq_ignore_ascii_case(p));
+            if is("#+begin_") {
+                block = true;
+            } else if is("#+end_") {
+                block = false;
+            }
+            if block {
+                return None;
+            }
             let v = l.get(..15).filter(|k| k.eq_ignore_ascii_case("#+bibliography:")).map(|_| l[15..].trim().trim_matches('"'))?;
             let p = config::expand(v);
             match (v.is_empty(), p.is_absolute(), dir) {
@@ -315,6 +325,9 @@ mod tests {
         // No keyword: the global file. A relative keyword without a folder is skipped.
         assert_eq!(labels(entries_for_note("* x", Some(&note), &global).unwrap()), ["Two 1999", "Zed 2003"]);
         assert!(note_bib_paths("#+bibliography: refs/a.bib", None).is_empty());
+        // Keywords inside blocks are literal text (even an unterminated one); outside ones still count.
+        let t = "#+begin_example\n#+bibliography: x.bib\n#+END_EXAMPLE\n  #+bibliography: y.bib\n#+begin_src org\n#+bibliography: z.bib";
+        assert_eq!(note_bib_paths(t, Some(&d)), vec![d.join("y.bib")]);
         assert!(entries_for_note("", None, "").unwrap().is_empty());
         std::fs::remove_dir_all(&d).unwrap();
     }
