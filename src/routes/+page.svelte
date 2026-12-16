@@ -114,6 +114,7 @@
     void cfg?.config.bibliography_file, bibRev;
     const path = tab?.kind === "file" ? tab.path : undefined, n = ++bibSeq;
     const text = path ? untrack(() => (view ? bibKeywords(view.state.doc.iterLines()) : "")) : "";
+    bibSent = text;
     const set = (e: BibEntry[]) => n === bibSeq && ed.setBibliography(e);
     call<BibEntry[]>("bib_entries", { path, text }).then(set, () => set([]));
   });
