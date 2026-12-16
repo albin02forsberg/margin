@@ -91,6 +91,13 @@ test("wordCount skips org blocks and comments (#1494)", () => {
   assert.equal(wordCount("one\n#+begin_src js\nlet a = 1;\n:END:\n#+end_src\ntwo\n# a comment\nthree", true), 3);
   assert.equal(wordCount("#+BEGIN_EXAMPLE\nx y\n#+END_EXAMPLE\n#+begin_comment\nz\n#+end_comment\n#+begin_export html\n<b>\n#+end_export\nok", true), 1);
   assert.equal(wordCount("#+begin_quote\nsaid so\n#+end_quote\n#hashtag word\n#", true), 4);
-  assert.equal(wordCount("a\n#+begin_src\nb c\nd", true), 1); // unterminated
+  assert.equal(wordCount("a\n#+begin_src\nb c\nd", true), 4); // unterminated counts as prose (#1498)
   assert.equal(wordCount("#+begin_src\nb c\n# d", false), 4);
+});
+
+test("wordCount: unterminated blocks and nested #+end_ (#1498)", () => {
+  assert.equal(wordCount("intro words here\n#+begin_src python\nprint(1)\nmore prose after that the user wrote\nand another line of text", true), 16);
+  assert.equal(wordCount("#+begin_src org\n#+begin_quote\nhidden\n#+end_quote\nalso hidden\n#+end_src\nx y", true), 2);
+  assert.equal(wordCount("a\n#+begin_src\nhidden words\n#+END_SRC\nb", true), 2);
+  assert.equal(wordCount("a\n#+begin_src\nhidden\n#+end_srcfoo\nstill\n#+end_src\nb", true), 2);
 });
