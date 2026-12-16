@@ -15,6 +15,7 @@ test("bibKeywords: the note's #+BIBLIOGRAPHY: lines only", () => {
   const lines = ["#+title: x", "#+BIBLIOGRAPHY: a.bib", "  #+bibliography: ~/b.bib", "#+print_bibliography:", "text"];
   assert.equal(bibKeywords(lines), "#+BIBLIOGRAPHY: a.bib\n  #+bibliography: ~/b.bib");
   assert.equal(bibKeywords([]), "");
+  assert.equal(bibKeywords(["#+begin_example", "#+bibliography: x.bib", "#+END_EXAMPLE", "#+bibliography: y.bib", "#+begin_src", "#+bibliography: z.bib"]), "#+bibliography: y.bib");
 });
 
 test("citeAt: the key under the column, else the cite's first key", () => {
