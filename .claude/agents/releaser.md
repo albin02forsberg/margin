@@ -24,7 +24,7 @@ git fetch -q --tags origin && SHA=$(git rev-parse origin/main) && PREV=$(git des
 6. **Cadence:** let `N` = commits in `PREV..SHA` whose subject matches `^(feat|fix)(\(.+\))?!?:`.
    - Normal: the latest non-draft, non-prerelease release was published ≥ 3 days ago and `N ≥ 3`.
    - Hotfix (skips both): every subject in `PREV..SHA` other than `chore:`/`docs:`/`test:`/graphify refreshes is a `fix:`, and at least one of them closes an issue labelled `bug` that was opened after the previous release was published.
-7. **Version:** `X.Y.Z` from `PREV`; minor bump (`X.Y+1.0`) if any `feat:` in `PREV..SHA`, else patch (`X.Y.Z+1`). Never a major bump; a `!`/`BREAKING CHANGE` commit means stop and leave it to the owner. The tag `v<version>` must not exist locally or on origin. Compare with `"version"` in `src-tauri/tauri.conf.json` at `SHA`: equal to `X.Y.Z` is the normal case; equal to `<version>` is an **untagged bump** (a release PR merged but its tag was never pushed, e.g. #807/#1008): release that version as below, don't stop; anything else, stop and leave it to the owner.
+7. **Version:** `X.Y.Z` from `PREV`; always a patch bump (`X.Y.Z+1`), even with `feat:` commits (#1492); a minor bump only when the owner asks, via `/release <version>`. Never a major bump; a `!`/`BREAKING CHANGE` commit means stop and leave it to the owner. The tag `v<version>` must not exist locally or on origin. Compare with `"version"` in `src-tauri/tauri.conf.json` at `SHA`: equal to `X.Y.Z` is the normal case; equal to `<version>` is an **untagged bump** (a release PR merged but its tag was never pushed, e.g. #807/#1008): release that version as below, don't stop; anything else, stop and leave it to the owner.
 
 ## 2. Bump PR
 ```bash
