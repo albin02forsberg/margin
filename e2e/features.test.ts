@@ -2837,12 +2837,12 @@ margin.register(c);`);
 });
 
 describe("Count command", () => {
-  before(async () => { await launch({ tutorial: false }); });
+  before(async () => { await launch(); }); // tutorial: false would open the tutorial note over Today
   after(close, { timeout: 30_000 });
 
   it("needs a text tab: on the agenda it only asks for a note (#1499)", async () => {
     await find(".agenda h1", "Today");
     await palette("Count lines, words and characters");
-    await find(".msg", "Open a note first.");
+    await find(".status .msg", "Open a note first.");
   });
 });
