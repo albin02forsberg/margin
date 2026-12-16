@@ -2835,3 +2835,14 @@ margin.register(c);`);
     await fileMatches(join(d.notes, "stamp.org"), (s) => s.includes("stamped "), "the bound key didn't insert into the buffer");
   });
 });
+
+describe("Count command", () => {
+  before(async () => { await launch({ tutorial: false }); });
+  after(close, { timeout: 30_000 });
+
+  it("needs a text tab: on the agenda it only asks for a note (#1499)", async () => {
+    await find(".agenda h1", "Today");
+    await palette("Count lines, words and characters");
+    await find(".msg", "Open a note first.");
+  });
+});

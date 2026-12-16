@@ -3959,7 +3959,9 @@
     { label: "Open note…", keys: ["Ctrl+P"], leader: ".", run: quickOpen },
     { label: "Search in this note (occur)…", leader: "s o", run: occur },
     { label: "Count lines, words and characters (selection or note)", leader: "s c", run: () => {
-      const t = tabs[cur], s = view.state;
+      const t = tabs[cur];
+      if (!isText(t)) return flash("Open a note first.");
+      const s = view.state;
       flash(formatCountSummary(countSummary(s, !t?.path || /\.org(_archive)?$/.test(t.path), ed.narrowedRange(s))));
     } },
     { label: "Related notes (by meaning)…", leader: "s r", run: () => act(relatedNotes) },
