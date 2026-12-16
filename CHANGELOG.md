@@ -2,6 +2,55 @@
 
 Grouped by `.github/scripts/changelog.sh`, the same generator that writes the GitHub release notes. The releaser agent adds a section here in each release PR.
 
+## v0.9.0 - 2026-12-16
+
+### Features
+- scroll position (Top/Bot/All/NN%) in the emacs mode-line (#1463) (#1465)
+- Buffers and Org menus in the emacs menu bar (#1462) (#1464)
+- emacs layout menu bar (F10), line:col in the mode-line, left-panel divider (#1448) (#1453)
+- built-in emacs look and layout (#1386) (#1447)
+- export shows #+AUTHOR: / #+DATE: as a byline (#1442) (#1446)
+- export honours #+OPTIONS: toc:t / toc:N (#1441) (#1445)
+- read CSL-JSON (.json) bibliographies (#1439) (#1444)
+- redo for task-view edits (U in the Agenda, Space n U) (#1440) (#1443)
+- cache parsed BibTeX files by (mtime, len) (#1433) (#1435)
+- Write init script types command (init/margin.d.ts) (#1428) (#1430)
+- user init scripts in TypeScript (init/*.ts) (#1425) (#1427)
+- ship Insert timestamp now as a bundled package on the init-script API (#1419) (#1424)
+- init script API: buffer, config, key bindings, hooks, reload (#1418) (#1421)
+- user init scripts register palette commands (#1417) (#1420)
+- several calendars in activity_calendar, one per line (#1412) (#1415)
+
+### Fixes
+- share one heading scan between a note's TOC directives (#1466) (#1468)
+- per-note bibliographies in linked PDF and published exports (#1471) (#1473)
+- system-deps mirror fallback rewrites any archive host (#1470) (#1472)
+- share one bibliography map between export pages (#1467) (#1469)
+- cap undo/redo history at 100 groups (#1460) (#1461)
+- undo staleness check ignores CRLF vs LF (#1455) (#1458)
+- export #+DATE: strips brackets of timestamp ranges (#1456) (#1459)
+- undo/redo run one at a time (#1454) (#1457)
+- leaving the emacs look resets its layout (#1450) (#1452)
+- undo/redo refuses when a touched note was edited since (#1449) (#1451)
+- Agenda u queues behind an in-flight write or nudge instead of being dropped (#1431) (#1434)
+- fetch calendar URLs in parallel; cache lock no longer held across the fetch (#1426) (#1429)
+- init save hook can't loop with autosave; reload() ignored in startup hook (#1422) (#1423)
+- "show as free" calendar events no longer block the day plan (#1414)
+- honour BYSETPOS in monthly/yearly calendar series (#1410) (#1413)
+- stop the ICS COUNT walk at hit COUNT+1 (#1408) (#1409)
+- expand UTC calendar series on UTC days so DST doesn't shift them (#1406) (#1407)
+- expand TZID calendar series in their own zone (#1402) (#1405)
+- honour TZID via VTIMEZONE for non-recurring calendar events (#1401) (#1404)
+- RRULE UNTIL compares by local time, not UTC date (#1399) (#1403)
+- UTC EXDATE and RECURRENCE-ID compare by local day (#1392) (#1396)
+- recurring calendar events crossing midnight show on the day after their start (#1391) (#1395)
+- day plan ignores calendar events and warning from another day (#1393) (#1394)
+
+### Other
+- wait for tab switches in the Locked headings e2e before typing (#1437) (#1438)
+- #+TOC widgets and radio targets skip rebuilds on edits that can't change them (#1432) (#1436)
+- parse the activity calendar once, not per day (#1397) (#1398)
+
 ## v0.8.0 - 2026-11-16
 
 ### Features
