@@ -1,5 +1,5 @@
 // One-shot commands for scripts, launchers and status bars (#1354): `margin --add`, `--journal`,
-// `--clock`, `--clock-out` and `--status` load config.toml like `--mcp` (no window, no running app
+// `--clock`, `--clock-out`, `--break`, `--resume` and `--status` load config.toml like `--mcp` (no window, no running app
 // needed), print one line and exit; errors go to stderr with exit code 1. Writes take the same locks
 // and content checks as the MCP server, and a running app picks them up through its file watcher.
 
@@ -13,15 +13,17 @@ pub enum Cmd {
     Journal(String),
     Clock(String, String),
     ClockOut(String),
+    Break,
+    Resume,
     Status,
 }
 
-const USAGE: &str = "usage: margin --add <task> | --journal <text> | --clock <project> [task] | --clock-out [note] | --status";
+const USAGE: &str = "usage: margin --add <task> | --journal <text> | --clock <project> [task] | --clock-out [note] | --break | --resume | --status";
 
 /// The command in ARGS (without the program name), None when there's none; Err for a missing argument.
 /// Text arguments are the rest of ARGS joined by spaces, so quoting is optional.
 pub fn parse(args: &[String]) -> Option<Result<Cmd, String>> {
-    let i = args.iter().position(|a| matches!(a.as_str(), "--add" | "--journal" | "--clock" | "--clock-out" | "--status"))?;
+    let i = args.iter().position(|a| matches!(a.as_str(), "--add" | "--journal" | "--clock" | "--clock-out" | "--break" | "--resume" | "--status"))?;
     let rest = |from: usize| args.get(from..).unwrap_or_default().join(" ").trim().to_string();
     let need = |s: String| if s.is_empty() { Err(USAGE.to_string()) } else { Ok(s) };
     Some(match args[i].as_str() {
@@ -29,6 +31,8 @@ pub fn parse(args: &[String]) -> Option<Result<Cmd, String>> {
         "--journal" => need(rest(i + 1)).map(Cmd::Journal),
         "--clock" => need(args.get(i + 1).map(|p| p.trim().to_string()).unwrap_or_default()).map(|p| Cmd::Clock(p, rest(i + 2))),
         "--clock-out" => Ok(Cmd::ClockOut(rest(i + 1))),
+        "--break" => Ok(Cmd::Break),
+        "--resume" => Ok(Cmd::Resume),
         _ => Ok(Cmd::Status),
     })
 }
@@ -72,6 +76,8 @@ pub fn exec(c: &Config, cmd: Cmd) -> Result<String, String> {
             mcp::clock_in(c, name, &task)
         }
         Cmd::ClockOut(note) => mcp::clock_out(c, &note),
+        Cmd::Break => mcp::take_break(c),
+        Cmd::Resume => mcp::resume(c),
         Cmd::Journal(text) => {
             let (p, day) = mcp::journal_path(c, &root, None)?;
             mcp::append_day(c, &p, day, None, &text).map_err(busy)?;
@@ -133,6 +139,8 @@ mod tests {
         assert_eq!(parse(&args("--clock Acme")), Some(Ok(Cmd::Clock("Acme".into(), "".into()))));
         assert_eq!(parse(&args("--clock-out")), Some(Ok(Cmd::ClockOut("".into()))));
         assert_eq!(parse(&args("--status")), Some(Ok(Cmd::Status)));
+        assert_eq!(parse(&args("--break")), Some(Ok(Cmd::Break)));
+        assert_eq!(parse(&args("--resume")), Some(Ok(Cmd::Resume)));
         for a in ["--add", "--journal  ", "--clock"] {
             assert_eq!(parse(&args(a)), Some(Err(USAGE.into())), "{a}");
         }
@@ -170,11 +178,15 @@ mod tests {
         mcp::clock_out(&c, "").unwrap();
         assert_eq!(exec(&c, Cmd::Clock("acme".into(), "Fix login".into())), Ok("⏱ Clocked in on: Acme".into()));
         assert!(exec(&c, Cmd::Status).unwrap().starts_with("Acme: Fix login 0m (today "));
+        assert_eq!(exec(&c, Cmd::Break), Ok("☕ On a break from: Acme".into()));
+        assert!(exec(&c, Cmd::Status).unwrap().starts_with("Acme: on break (today "));
+        assert_eq!(exec(&c, Cmd::Resume), Ok("▶ Resumed on: Acme".into()));
         assert_eq!(exec(&c, Cmd::ClockOut("Done".into())), Ok("⏱ Clocked out. Task: Done".into()));
         // cli_write off: writes refused, status still works.
         c.cli_write = false;
         assert!(exec(&c, Cmd::Add("x".into())).unwrap_err().contains("cli_write"));
         assert!(exec(&c, Cmd::ClockOut("".into())).is_err());
+        assert!(exec(&c, Cmd::Break).is_err());
         assert_eq!(exec(&c, Cmd::Status), Ok(String::new()));
         // An unreadable (non-UTF-8) inbox is an error, never wiped.
         c.cli_write = true;

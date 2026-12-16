@@ -26,7 +26,7 @@ impl Ctx {
 }
 
 /// The tools that change notes or the time log; only listed and run with `mcp_write` on.
-const WRITE_TOOLS: [&str; 8] = ["create_note", "append_to_note", "add_task", "set_task_state", "set_task_properties", "append_to_journal", "clock_in", "clock_out"];
+const WRITE_TOOLS: [&str; 10] = ["create_note", "append_to_note", "add_task", "set_task_state", "set_task_properties", "append_to_journal", "clock_in", "clock_out", "take_break", "resume"];
 
 /// Ready-made prompts (name, description, text) that clients offer as slash commands. The texts
 /// name tools that may be missing (older server, editing off), so each says what to do then.
@@ -103,7 +103,7 @@ pub fn handle(ctx: &Ctx, line: &str) -> Option<String> {
             "capabilities": { "tools": {}, "prompts": {} },
             "serverInfo": { "name": "margin", "version": env!("CARGO_PKG_VERSION") },
             "instructions": if load(ctx).mcp_write {
-                "Access to the user's Margin notes (org files), tasks and time log: read them, create notes, append to notes, add tasks, change task states, schedule tasks and set their deadline, priority, tags and effort, add to the journal and clock in and out."
+                "Access to the user's Margin notes (org files), tasks and time log: read them, create notes, append to notes, add tasks, change task states, schedule tasks and set their deadline, priority, tags and effort, add to the journal, clock in and out and take or end a break."
             } else {
                 "Read-only access to the user's Margin notes (org files), tasks and time log."
             },
@@ -195,6 +195,8 @@ fn tools(c: &Config) -> Value {
             "inputSchema": obj(json!({ "project": s("Project name (new ones are added)"), "task": s("What you're working on") }), &["project"]) }));
         w.push(json!({ "name": "clock_out", "description": "Clock out of the running clock, with an optional NOTE on what was done.",
             "inputSchema": obj(json!({ "note": s("What was done") }), &[]) }));
+        w.push(json!({ "name": "take_break", "description": "Pause the running clock (a break); resume picks the same project and task up again.", "inputSchema": obj(json!({}), &[]) }));
+        w.push(json!({ "name": "resume", "description": "End the break: clock in again on the project and task the break paused.", "inputSchema": obj(json!({}), &[]) }));
     }
     v
 }
@@ -211,6 +213,8 @@ fn call(ctx: &Ctx, name: &str, args: &Value) -> Result<String, String> {
     match name {
         "clock_in" => return clock_in(&c, arg("project").ok_or("project is required")?, arg("task").unwrap_or("")),
         "clock_out" => return clock_out(&c, arg("note").unwrap_or("")),
+        "take_break" => return take_break(&c),
+        "resume" => return resume(&c),
         _ => {}
     }
     let root = c.notes();
@@ -515,6 +519,22 @@ pub(crate) fn clock_out(c: &Config, note: &str) -> Result<String, String> {
         true if note.is_empty() => "⏱ Clocked out.".into(),
         true => format!("⏱ Clocked out. Task: {note}"),
     })
+}
+
+/// Pause the running clock, like tc_break. Shared with `margin --break`.
+pub(crate) fn take_break(c: &Config) -> Result<String, String> {
+    tc_of(c, &saved_profile(c)).locked(|tc| {
+        // current() is None on a break too, so tell the two apart.
+        if tc.on_break().is_some() {
+            return Ok("Already on a break.".into());
+        }
+        Ok(tc.take_break()?.map_or("Not clocked in.".into(), |p| format!("☕ On a break from: {p}")))
+    })
+}
+
+/// End the break, like tc_resume. Shared with `margin --resume`.
+pub(crate) fn resume(c: &Config) -> Result<String, String> {
+    Ok(tc_of(c, &saved_profile(c)).locked(|tc| tc.resume())?.map_or("Not on a break.".into(), |p| format!("▶ Resumed on: {p}")))
 }
 
 /// Append TEXT (org) to the day file P for DAY, under HEADING (created if missing) or at its end; the
@@ -840,8 +860,19 @@ mod tests {
         assert!(tool(&ctx, "clock_in", json!({})).1);
         assert_eq!(tool(&ctx, "clock_in", json!({ "project": "Margin", "task": "MCP" })), ("⏱ Clocked in on: Margin".to_string(), false));
         assert_eq!(tc_of(&load(&ctx), "Work").current().map(|c| (c.1, c.2)), Some(("Margin".into(), "MCP".into())));
+        // A break pauses it (twice doesn't stack), resume picks project and task up again.
+        let st = |ctx: &Ctx| serde_json::from_str::<Value>(&tool(ctx, "clock_status", json!({})).0).unwrap();
+        assert_eq!(tool(&ctx, "resume", json!({})), ("Not on a break.".to_string(), false));
+        assert_eq!(tool(&ctx, "take_break", json!({})), ("☕ On a break from: Margin".to_string(), false));
+        assert_eq!(tool(&ctx, "take_break", json!({})), ("Already on a break.".to_string(), false));
+        let s = st(&ctx);
+        assert_eq!((&s["clocked_in"], &s["on_break"]), (&json!(false), &json!("Margin")), "{s}");
+        assert_eq!(tool(&ctx, "resume", json!({})), ("▶ Resumed on: Margin".to_string(), false));
+        assert_eq!(tool(&ctx, "resume", json!({})), ("Not on a break.".to_string(), false));
+        assert_eq!(tc_of(&load(&ctx), "Work").current().map(|c| (c.1, c.2)), Some(("Margin".into(), "MCP".into())));
         assert_eq!(tool(&ctx, "clock_out", json!({ "note": "Wrote tools" })), ("⏱ Clocked out. Task: Wrote tools".to_string(), false));
         assert_eq!(tc_of(&load(&ctx), "Work").current(), None);
+        assert_eq!(tool(&ctx, "take_break", json!({})), ("Not clocked in.".to_string(), false));
         assert!(d.join("data/work/.timelog.lock").exists());
     }
 

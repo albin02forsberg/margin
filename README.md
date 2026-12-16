@@ -1396,8 +1396,10 @@ It can also clock you in and out of the active profile's time log:
 - `clock_in` (project, task): clocks in, clocking out of a running clock first (as the app does);
   a new project is added.
 - `clock_out` (note): clocks out, with the note as the session's task.
+- `take_break` / `resume`: pause the running clock and pick its project and task up again (like the
+  app's Pause / Resume), without splitting the session the way clocking out and in would.
 
-Both take the same lock as the app (a `.timelog.lock` file in the profile's data folder, ignored by
+They take the same lock as the app (a `.timelog.lock` file in the profile's data folder, ignored by
 the backup), so a clock-in from Claude can't be lost while the app rewrites the log, and the app
 shows it right away. No backup runs for them; the app's next one includes the change.
 
@@ -1413,6 +1415,7 @@ margin --add Buy milk            # "* TODO Buy milk" at the end of the inbox (cr
 margin --journal Shipped the CLI # appended to today's journal file (created with journal_template)
 margin --clock Acme Fix login    # clock in on project Acme (any case) with task "Fix login"
 margin --clock-out Wrote tests   # clock out, the note as the session's task
+margin --break                   # pause the running clock; --resume picks it up again
 margin --status                  # "Acme: Fix login 1h12m (today 3h40m)", nothing when clocked out
 ```
 
