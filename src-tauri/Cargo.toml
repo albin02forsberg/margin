@@ -41,7 +41,7 @@ argon2 = "0.5"
 llama-cpp-2 = { version = "0.1.158", default-features = false, optional = true }
 
 [features]
-embedded-ai = ["dep:llama-cpp-2", "dep:windows-sys"]
+embedded-ai = ["dep:llama-cpp-2"]
 
 
 # Line tables only: smaller debug builds link faster (e2e CI builds a debug binary).
@@ -72,8 +72,9 @@ webkit2gtk = "2.0"
 [target.'cfg(target_os = "macos")'.dependencies]
 core-graphics = "0.23"
 
+# Free-RAM check (#149) and the mic/camera probe's registry reads (#125).
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_System_SystemInformation"], optional = true }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_SystemInformation", "Win32_System_Registry"] }
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-updater = "2"

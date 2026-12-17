@@ -1164,7 +1164,7 @@ goes into the AI draft. A block at least half spent in a call is marked
 Teams, Google Meet, Slack huddles and Webex by default; `[]` turns it off).
 A call in the background while you type elsewhere isn't noticed, unless you turn
 on **Mark calls from mic and camera use** (`activity_media_signal = true`, off by
-default; macOS and Linux, the microphone part on macOS 14+): every 5 seconds Margin
+default; macOS, Linux and Windows, the microphone part on macOS 14+): every 5 seconds Margin
 notes only *whether* a microphone or camera is in use, never audio, video or which
 app, in `activity/media/` next to the activity log (same retention), and a block
 at least half spent with one in use is marked **Meeting** (`Meeting: Call` unless a
@@ -1172,7 +1172,7 @@ meeting pattern or calendar event names it). Hovering the **Meeting** badge
 says what marked it: a calendar event, a meeting rule, or the mic/camera. It works with ActivityWatch or the
 built-in watcher; it only marks blocks found from window activity (time away
 from the keyboard still isn't suggested), and a mic or camera in use for 8 hours
-or more (a virtual camera) is ignored. On Linux, the camera counts when an app has a `/dev/video*` device open, the microphone when an ALSA capture device is running or `pactl` lists a recording stream (Bluetooth headsets). Set
+or more (a virtual camera) is ignored. On Linux, the camera counts when an app has a `/dev/video*` device open, the microphone when an ALSA capture device is running or `pactl` lists a recording stream (Bluetooth headsets). On Windows, it reads the same privacy record as the taskbar's "in use" icon (Settings → Privacy → Microphone / Camera). Set
 `activity_calendar` to a local `.ics` file (an export of your work calendar),
 or to the calendar's private `https://` (or `webcal://`) ICS address, fetched at
 most every 5 minutes and never shown in error messages (several calendars, such as work and personal, go one per

@@ -1,6 +1,6 @@
 //! Whether a microphone or camera is in use right now (opt-in: `activity_media_signal`), the
 //! surest sign of a call. Only that yes/no is ever read: no audio or video is opened, and no app
-//! is named. macOS and Linux; elsewhere it's unknown (None).
+//! is named. macOS, Linux and Windows; elsewhere it's unknown (None).
 
 use chrono::{Duration, NaiveDate, NaiveDateTime};
 use std::path::Path;
@@ -38,9 +38,71 @@ pub fn in_use() -> Option<bool> {
     {
         Some(linux::alsa_capture(Path::new("/proc/asound")) || linux::camera(Path::new("/proc"), Path::new("/dev")) || linux::pactl())
     }
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    #[cfg(windows)]
+    {
+        win::in_use()
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
     {
         None
+    }
+}
+
+#[cfg(any(windows, test))]
+mod win {
+    /// Whether any app's (LastUsedTimeStart, LastUsedTimeStop) in TIMES says it is using the
+    /// device now: started once and not stopped since.
+    pub fn active(mut times: impl Iterator<Item = (u64, u64)>) -> bool {
+        times.any(|(start, stop)| start > 0 && stop == 0)
+    }
+
+    /// Mic or camera per Windows' privacy store (what the taskbar's "in use" icon shows):
+    /// `ConsentStore\{microphone,webcam}` under HKCU, store apps as subkeys and desktop apps
+    /// under `NonPackaged`. None when neither store can be read.
+    #[cfg(windows)]
+    pub fn in_use() -> Option<bool> {
+        let mut seen = None;
+        for dev in ["microphone", "webcam"] {
+            let p = format!(r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\{dev}");
+            let Some(store) = apps(&p) else { continue };
+            let desktop = apps(&format!(r"{p}\NonPackaged")).unwrap_or_default();
+            seen = Some(seen == Some(true) || active(store.into_iter().chain(desktop)));
+        }
+        seen
+    }
+
+    /// (LastUsedTimeStart, LastUsedTimeStop) of each subkey of HKCU\PATH, 0 when missing;
+    /// None when PATH can't be opened.
+    #[cfg(windows)]
+    fn apps(path: &str) -> Option<Vec<(u64, u64)>> {
+        use std::ptr::{null, null_mut};
+        use windows_sys::Win32::System::Registry::*;
+        let w = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+        let mut k: HKEY = null_mut();
+        // SAFETY: plain registry calls with NUL-terminated names, sized buffers and a key closed below.
+        unsafe {
+            if RegOpenKeyExW(HKEY_CURRENT_USER, w(path).as_ptr(), 0, KEY_READ, &mut k) != 0 {
+                return None;
+            }
+            let (start, stop) = (w("LastUsedTimeStart"), w("LastUsedTimeStop"));
+            let mut out = vec![];
+            let mut name = [0u16; 512]; // key names are at most 255 chars
+            for i in 0.. {
+                let mut n = name.len() as u32;
+                if RegEnumKeyExW(k, i, name.as_mut_ptr(), &mut n, null(), null_mut(), null_mut(), null_mut()) != 0 {
+                    break;
+                }
+                let sub: Vec<u16> = name[..n as usize].iter().copied().chain([0]).collect();
+                let q = |v: &[u16]| {
+                    let (mut x, mut size) = (0u64, 8u32);
+                    let st = RegGetValueW(k, sub.as_ptr(), v.as_ptr(), RRF_RT_REG_QWORD, null_mut(), (&mut x as *mut u64).cast(), &mut size);
+                    if st == 0 { x } else { 0 }
+                };
+                out.push((q(&start), q(&stop)));
+            }
+            RegCloseKey(k);
+            Some(out)
+        }
     }
 }
 
@@ -182,7 +244,7 @@ mod tests {
         NaiveDateTime::parse_from_str(&format!("2026-10-01 {s}"), "%Y-%m-%d %H:%M:%S").unwrap()
     }
 
-    /// Needs a Mac or Linux: `cargo test -- --ignored media_probe --nocapture` (start a call to see true).
+    /// Needs a Mac, Linux or Windows: `cargo test -- --ignored media_probe --nocapture` (start a call to see true).
     #[test]
     #[ignore]
     fn media_probe() {
@@ -221,6 +283,13 @@ mod tests {
         assert!(!linux::camera(&root.join("nope"), &dev) && !linux::alsa_capture(&root.join("nope")));
         assert!(linux::recording("42\t57\t89\tPipeWire\tfloat32le 1ch 48000Hz\n") && !linux::recording("") && !linux::recording("\n"));
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn windows_probe() {
+        assert!(!win::active([].into_iter()));
+        assert!(!win::active([(0, 0), (133_700, 133_800)].into_iter()), "never used, used and stopped");
+        assert!(win::active([(133_700, 133_800), (133_900, 0)].into_iter()), "started, not stopped");
     }
 
     #[test]
