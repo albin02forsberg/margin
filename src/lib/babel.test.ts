@@ -189,3 +189,10 @@ test("resultsChange writes #+RESULTS: name and replaces it on a rerun", () => {
   assert.equal(apply(once, resultsChange(once, srcAt(once, 12)!, "2", "n")), "#+NAME: n\n#+begin_src sh\necho\n#+end_src\n\n#+RESULTS: n\n: 2\nafter");
   assert.equal(named(once, "n")?.result, "1");
 });
+
+test("named() finds a block among thousands without rescanning the note per block", () => {
+  const text = Array.from({ length: 2000 }, (_, i) => `#+NAME: b${i}\n#+caption: c\n#+begin_src sh\necho ${i}\n#+end_src\n`).join("\n");
+  assert.equal(named(text, "b1999")?.src?.code.trim(), "echo 1999");
+  assert.equal(named(text, "b0")?.src?.code.trim(), "echo 0");
+  assert.equal(named("#+NAME: x\r\n#+begin_src sh\r\necho\r\n#+end_src\r\n", "x")?.src?.lang, "sh");
+});
