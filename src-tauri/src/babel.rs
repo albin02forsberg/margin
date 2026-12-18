@@ -1,5 +1,5 @@
 //! Run a `#+begin_src sh` block on demand (`Ctrl+Enter` / `Space i r`, like org-babel).
-//! Opt-in: only languages listed in `babel_languages` run, in the notes folder, for at most 10 s.
+//! Opt-in: only languages listed in `babel_languages` run, in the note's folder, for at most 10 s.
 
 use std::path::Path;
 use std::time::Duration;
@@ -38,12 +38,31 @@ pub fn run(allowed: &[String], lang: &str, code: &str, cwd: &Path, timeout: Dura
     sh(bin, code, cwd, timeout)
 }
 
-/// `Ctrl+Enter` / `Space i r`: run a block. The language is checked here again and the folder is
-/// always the notes folder, whatever the webview sends.
+/// The folder a block of NOTE (in NOTES) runs in: the note's folder, or `:dir DIR` under it. DIR must be plain
+/// relative parts naming an existing folder that, through symlinks too, stays inside NOTES.
+fn run_dir(notes: &Path, note: &Path, dir: &str) -> Result<std::path::PathBuf, String> {
+    use std::path::Component;
+    let (d, base) = (Path::new(dir.trim()), note.parent().ok_or("the note has no folder")?);
+    if !d.components().all(|c| matches!(c, Component::Normal(_) | Component::CurDir)) {
+        return Err(format!(":dir {dir} must be relative to the note's folder, without .."));
+    }
+    let p = base.join(d).canonicalize().map_err(|_| format!(":dir {dir}: that folder doesn't exist"))?;
+    let notes = notes.canonicalize().map_err(|e| format!("notes folder: {e}"))?;
+    if !p.starts_with(&notes) || !p.is_dir() {
+        return Err(format!(":dir {dir} is not a folder inside the notes folder"));
+    }
+    Ok(p)
+}
+
+/// `Ctrl+Enter` / `Space i r`: run a block of NOTE in its folder (or `:dir` under it). The language is
+/// checked here again and so is the folder, whatever the webview sends.
 #[tauri::command(async)]
-pub fn babel_run(s: tauri::State<crate::App>, lang: String, code: String) -> Result<Out, String> {
+pub fn babel_run(s: tauri::State<crate::App>, note: std::path::PathBuf, dir: Option<String>, lang: String, code: String) -> Result<Out, String> {
+    s.check(&note)?;
     let c = s.cfg();
-    run(&c.babel_languages, &lang, &code, &c.notes(), TIMEOUT)
+    let notes = c.notes();
+    crate::in_notes(&notes, &note)?;
+    run(&c.babel_languages, &lang, &code, &run_dir(&notes, &note, dir.as_deref().unwrap_or(""))?, TIMEOUT)
 }
 
 /// One file to tangle (`tangleFiles` in babel.ts): PATH relative to the note's folder, its CONTENT,
@@ -263,6 +282,27 @@ mod tests {
         let o = run(&["sh".into()], "sh", "ls", &d, TIMEOUT).unwrap();
         std::fs::remove_dir_all(&d).unwrap();
         assert_eq!(o.output, "marker.txt\n");
+    }
+
+    #[test]
+    fn run_dir_stays_inside_notes() {
+        let root = std::env::temp_dir().join(format!("margin-rundir-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (notes, outside) = (root.join("notes"), root.join("outside"));
+        std::fs::create_dir_all(notes.join("a/sub")).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::os::unix::fs::symlink(&outside, notes.join("a/out")).unwrap();
+        std::fs::write(notes.join("a/sub/m.txt"), "").unwrap();
+        let note = notes.join("a/n.org");
+        let canon = notes.canonicalize().unwrap();
+        assert_eq!(run_dir(&notes, &note, "").unwrap(), canon.join("a"));
+        assert_eq!(run_dir(&notes, &note, " ./sub ").unwrap(), canon.join("a/sub"));
+        let o = run(&["sh".into()], "sh", "ls", &run_dir(&notes, &note, "sub").unwrap(), TIMEOUT).unwrap();
+        assert_eq!(o.output, "m.txt\n");
+        for bad in ["..", "sub/../..", "/tmp", "out", "nope"] {
+            assert!(run_dir(&notes, &note, bad).is_err(), "{bad}");
+        }
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
