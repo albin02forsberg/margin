@@ -499,11 +499,20 @@ pub fn calendar(src: &str, cache: &CalendarCache, now: std::time::Instant, fetch
         return std::fs::read_to_string(crate::config::expand(src)).map_err(|e| format!("activity_calendar {src}: {e}"));
     };
     // The lock is held only for the lookup and the store, never across the fetch.
-    let hit = cache.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(u, (at, _))| *u == url && now.duration_since(*at) < CALENDAR_TTL).map(|(_, (_, r))| r.clone());
+    let (hit, stale) = {
+        let c = cache.lock().unwrap_or_else(|e| e.into_inner());
+        let e = c.iter().find(|(u, _)| *u == url).map(|(_, e)| e);
+        (e.filter(|(at, _)| now.duration_since(*at) < CALENDAR_TTL).map(|(_, r)| r.clone()), e.and_then(|(_, r)| r.clone().ok()))
+    };
     if let Some(r) = hit {
         return r;
     }
+    // A failed refresh keeps the last good copy (re-stamped, so the retry waits a TTL).
     let r = fetch(&url).map_err(|e| format!("activity_calendar (URL): {e}"));
+    let r = match (r, stale) {
+        (Err(_), Some(good)) => Ok(good),
+        (r, _) => r,
+    };
     remember(&mut cache.lock().unwrap_or_else(|e| e.into_inner()), url, (now, r.clone()));
     r
 }
@@ -561,6 +570,12 @@ mod tests {
         assert_eq!(err, "activity_calendar (URL): HTTP 404");
         assert_eq!(calendar("https://c.example/bad/s3cret", &cache, at(303), fetch), Err(err), "errors are cached too");
         assert_eq!(calls.borrow().len(), 4);
+        let flaky = std::cell::Cell::new(true);
+        let f = |_: &str| if flaky.get() { Ok("good".to_string()) } else { Err("HTTP 500".to_string()) };
+        assert_eq!(calendar("https://f.example/x", &cache, t0, f), Ok("good".into()));
+        flaky.set(false);
+        assert_eq!(calendar("https://f.example/x", &cache, at(300), f), Ok("good".into()), "failed refresh keeps the good copy");
+        assert_eq!(calendar("https://f.example/x", &cache, at(400), |_| panic!("re-stamped: no fetch")), Ok("good".into()));
         assert!(!calendar("http://c.example/s3cret", &cache, t0, fetch).unwrap_err().contains("s3cret"));
         assert!(calendar("/no/such/file.ics", &cache, t0, fetch).unwrap_err().starts_with("activity_calendar /no/such/file.ics: "), "a path is read as a file");
         assert_eq!(calls.borrow().len(), 4);
