@@ -107,3 +107,11 @@ test("wordCount: unterminated drawer counts as prose (#1507)", () => {
   assert.equal(wordCount("a\n:PROPERTIES:\n:ID: x\n:END:\nb", true), 2);
   assert.equal(wordCount(":END:\n:foo:\nx y", true), 4);
 });
+
+test("wordCount: many unterminated drawers/blocks stay linear (#1516)", () => {
+  const n = 20000;
+  assert.equal(wordCount(":a:\nx\n".repeat(n), true), 2 * n);
+  assert.equal(wordCount("#+begin_src\nx\n".repeat(n), true), n);
+  assert.equal(wordCount(":a:\nx\n:END:\n".repeat(n), true), 0);
+  assert.equal(wordCount("#+begin_src\nx\n#+end_src\ny\n".repeat(n), true), n);
+});
