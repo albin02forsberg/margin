@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { srcAt, srcBlocks, resultsChange, diagramKey, headerArgs, tangleFiles, parseVars, named, callAt, babelJob, shellVars } from "./babel.ts";
+import { srcAt, srcBlocks, resultsChange, diagramKey, headerArgs, tangleFiles, parseVars, named, callAt, babelJob, shellVars, blockArgs } from "./babel.ts";
 import { execFileSync } from "node:child_process";
 
 test("headerArgs reads :key value pairs, quoted values and bare keys", () => {
@@ -195,4 +195,36 @@ test("named() finds a block among thousands without rescanning the note per bloc
   assert.equal(named(text, "b1999")?.src?.code.trim(), "echo 1999");
   assert.equal(named(text, "b0")?.src?.code.trim(), "echo 0");
   assert.equal(named("#+NAME: x\r\n#+begin_src sh\r\necho\r\n#+end_src\r\n", "x")?.src?.lang, "sh");
+});
+
+test("blockArgs merges #+PROPERTY: header-args, header-args:LANG, #+HEADER: lines and the begin line", () => {
+  const t = [
+    "#+PROPERTY: header-args :tangle all.sh :mkdirp yes",
+    "#+property: header-args:sh :var who=\"sh\"",
+    "#+PROPERTY: header-args+ :tangle ignored.sh",
+    "#+PROPERTY: header-args:sh+ :tangle ignored.sh",
+    "#+HEADER: :var stray=1",
+    "",
+    "#+NAME: a",
+    "#+HEADER: :var x=1 :tangle far.sh",
+    "#+header: :tangle near.sh",
+    "#+begin_src sh :var y=2",
+    "echo",
+    "#+end_src",
+    "#+begin_src python",
+    "print(1)",
+    "#+end_src",
+  ].join("\n");
+  const [sh, py] = srcBlocks(t);
+  assert.deepEqual(blockArgs(t, sh), { tangle: "near.sh", mkdirp: "yes", var: 'who="sh" x=1 y=2' });
+  assert.deepEqual(blockArgs(t, py), { tangle: "all.sh", mkdirp: "yes" });
+  assert.deepEqual(tangleFiles(t, "n.org").map((f) => [f.path, f.blocks]), [["near.sh", 1], ["all.sh", 1]]);
+  assert.deepEqual(blockArgs("#+HEADER: :var a=1\r\n#+begin_src sh\r\n#+end_src", srcBlocks("#+HEADER: :var a=1\r\n#+begin_src sh\r\n#+end_src")[0]), { var: "a=1" });
+});
+
+test("babelJob reads :var from #+PROPERTY: and #+HEADER:, the begin line winning", () => {
+  const t = "#+PROPERTY: header-args :var a=1 b=2\n#+HEADER: :var b=3\n#+begin_src sh :var c=4 a=5\necho\n#+end_src";
+  const j = babelJob(t, t.indexOf("echo"));
+  assert.ok(j && "src" in j);
+  assert.deepEqual(new Map(j.vars), new Map([["a", "5"], ["b", "3"], ["c", "4"]]));
 });
