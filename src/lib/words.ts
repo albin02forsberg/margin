@@ -1,10 +1,18 @@
 const WORD = /[\p{L}\p{N}]/u;
+const DRAWER_END = /^:END:$/i;
 
 /** Words in TEXT: whitespace-separated tokens with a letter or digit. For ORG, skip planning lines, drawers, src/example/comment/export
  *  blocks, `# comment` lines, `#+KEY:` names, and trailing `:tags:` on headings (a TODO keyword still counts). */
 export function wordCount(text: string, org = false) {
   let n = 0, drawer = false, block: RegExp | null = null;
   const lines = text.split("\n");
+  // memoised "is there a later line matching RE": caches the next match index (-1 = none), rescanning only once I passes it, so linear overall
+  const nx = new Map<string, number>();
+  const later = (i: number, re: RegExp) => {
+    let j = nx.get(re.source) ?? 0;
+    if (j >= 0 && j <= i) { for (j = i + 1; j < lines.length && !re.test(lines[j].trim()); j++); if (j >= lines.length) j = -1; nx.set(re.source, j); }
+    return j >= 0;
+  };
   for (let i = 0; i < lines.length; i++) {
     let line = lines[i];
     if (org) {
@@ -14,13 +22,13 @@ export function wordCount(text: string, org = false) {
       if (b) {
         // only a block closed by its own #+end_<name> hides text; an unterminated one counts as prose
         const end = new RegExp(`^#\\+end_${b[1]}\\s*$`, "i");
-        if (lines.slice(i + 1).some((l) => end.test(l.trim()))) block = end;
+        if (later(i, end)) block = end;
         continue;
       }
       if (/^#\+(begin|end)_\w+/i.test(t) || /^#(\s|$)/.test(t)) continue;
       if (drawer) { drawer = !/^:END:$/i.test(t); continue; }
       // only a drawer closed by a later :END: hides text; an unterminated one counts as prose (#1507)
-      if (/^:[\w-]+:$/.test(t) && !/^:END:$/i.test(t) && lines.slice(i + 1).some((l) => /^:END:$/i.test(l.trim()))) { drawer = true; continue; }
+      if (/^:[\w-]+:$/.test(t) && !/^:END:$/i.test(t) && later(i, DRAWER_END)) { drawer = true; continue; }
       if (/^(SCHEDULED|DEADLINE|CLOSED):/.test(t)) continue;
       line = line.replace(/^\s*#\+\w+:/, "");
       if (/^\*+\s/.test(line)) line = line.replace(/\s:[\w@#%:-]+:\s*$/, "");
