@@ -141,6 +141,22 @@ impl Headline {
     }
 }
 
+/// One `#+TAGS:` group line, `{ G : a b }` or `[ G : a b ]` (a brace list without a colon is an exclusive set: none).
+fn tag_group(v: &str) -> Option<(String, Vec<String>)> {
+    let v = v.trim();
+    let inner = v.strip_prefix('{').and_then(|r| r.strip_suffix('}')).or_else(|| v.strip_prefix('[').and_then(|r| r.strip_suffix(']')))?;
+    let w: Vec<String> = inner.split_whitespace().map(|t| t.split('(').next().unwrap_or("").to_lowercase()).collect();
+    (w.get(1).is_some_and(|t| t == ":")).then(|| (w[0].clone(), w[2..].iter().filter(|t| !t.is_empty()).cloned().collect()))
+}
+
+/// Does `tags` contain `name` or, via the file's groups, a member of it (nested groups, cycle-safe)?
+fn has_tag<'a>(groups: &[(String, Vec<String>)], tags: impl Iterator<Item = &'a String> + Clone, name: &str, seen: &mut Vec<String>) -> bool {
+    if tags.clone().any(|t| t.to_lowercase() == name) { return true }
+    if seen.iter().any(|s| s == name) { return false }
+    seen.push(name.to_string());
+    groups.iter().filter(|(g, _)| g == name).flat_map(|(_, m)| m).any(|m| has_tag(groups, tags.clone(), m, seen))
+}
+
 /// Tagged `:someday:` (any case), own or inherited from an ancestor or `#+filetags`: hidden from the Today, Tasks,
 /// stuck-projects and inbox views (not from org::agenda, so reminders still fire), found with `tag:someday`.
 pub fn someday(tags: &[String], inherited: &[String]) -> bool {
@@ -168,6 +184,8 @@ pub struct OrgFile {
     pub aliases: Vec<String>,
     /// `#+FILETAGS:` of the file.
     pub tags: Vec<String>,
+    /// `#+TAGS: { Group : a b }` groups (lowercase): `tag:group` also matches the members.
+    pub tag_groups: Vec<(String, Vec<String>)>,
     /// The text it was parsed from, so searches needn't re-read the file.
     pub text: String,
     /// Modification time when `scan` read it (None for parses made elsewhere).
@@ -275,6 +293,8 @@ pub fn parse(path: &Path, text: &str, kw: &Kw) -> OrgFile {
             } else if lower.starts_with("#+filetags:") {
                 file_tags.extend(line.trim_start()[11..].split(':').map(str::trim).filter(|t| !t.is_empty()).map(String::from));
                 f.tags = file_tags.clone();
+            } else if lower.starts_with("#+tags:") {
+                f.tag_groups.extend(tag_group(&line.trim_start()[7..]));
             } else if let Some(c) = PROP.captures(line) {
                 if c[1].eq_ignore_ascii_case("ID") {
                     f.id = Some(c[2].to_string());
@@ -1027,7 +1047,7 @@ pub fn query(
                 done |= !neg && kw.done.iter().any(|k| k.to_lowercase() == v);
                 Box::new(move |_, h| h.keyword.as_ref().is_some_and(|k| k.to_lowercase() == v))
             }
-            "tag" => Box::new(move |_, h| h.tags.iter().chain(&h.inherited).any(|t| t.to_lowercase() == v)),
+            "tag" => Box::new(move |f, h| has_tag(&f.tag_groups, h.tags.iter().chain(&h.inherited), &v, &mut vec![])),
             "pri" => Box::new(move |_, h| h.priority.as_ref().is_some_and(|p| p.to_lowercase() == v)),
             "file" => Box::new(move |f, _| f.path.file_stem().is_some_and(|s| s.to_string_lossy().to_lowercase().contains(&v))),
             k @ ("scheduled" | "due" | "closed") => {
@@ -3747,6 +3767,14 @@ mod tests {
         assert_eq!(q("\"plan  trip\""), ""); // phrase spacing is literal
         assert_eq!(q("\"due:none\""), ""); // quoted means title text, not a term
         assert_eq!(q("\"unclosed phrase"), "");
+        // #+TAGS groups: tag:group matches members (own file only), nested, cycle-safe, brace-less lines ignored
+        let g = [Arc::new(parse(Path::new("/n/g.org"), "#+TAGS: { @work : @office(o) @Home }\n#+tags: [ @all : @work @all ]\n#+TAGS: foo bar\n* TODO A :@office:\n* TODO B :@home:\n* TODO C :bar:\n", &kw())),
+            Arc::new(parse(Path::new("/n/h.org"), "* TODO D :@office:\n", &kw()))];
+        let t2 = |s: &str| { let (f, _) = query(s, t, &kw(), |_| None, |_, _| false).unwrap(); todos(&g, &kw(), false, f, t).into_iter().map(|i| i.title).collect::<Vec<_>>() };
+        assert_eq!(t2("tag:@work"), ["A", "B"]);
+        assert_eq!(t2("tag:@ALL"), ["A", "B"]);
+        assert_eq!(t2("-tag:@work"), ["C", "D"]);
+        assert_eq!(t2("tag:bar tag:foo"), Vec::<String>::new());
         assert_eq!(q("tag:work -tag:home report"), "Write report");
         assert_eq!(q("tag:\"work\" file:\"inbox\""), "Write report, Plan trip");
         assert_eq!(q("-tag:\"home\" todo:\"next\""), "Write report");
