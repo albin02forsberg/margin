@@ -301,6 +301,7 @@ test("expandNoweb follows :noweb per mode (also from #+PROPERTY:) and reports cy
   assert.deepEqual(expandNoweb(cyc, srcBlocks(cyc)[0], "run"), { error: "<<x>> is a cycle (x → y → x); nothing ran." });
   assert.deepEqual(babelJob(cyc, 30), { error: "<<x>> is a cycle (x → y → x); nothing ran." });
   assert.deepEqual(tangleFiles(cyc.replace(":noweb yes\n<<y>>", ":noweb yes :tangle o.sh\n<<y>>"), "n.org"), { error: "<<x>> is a cycle (x → y → x); nothing was tangled." });
+});
 
 test("resultsMode reads :results from #+HEADER and the file property", () => {
   const t = "#+PROPERTY: header-args :results silent\n#+HEADER: :results append\n#+begin_src sh\necho 1\n#+end_src\n#+begin_src sh\necho 2\n#+end_src\n";
