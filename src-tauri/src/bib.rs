@@ -75,6 +75,11 @@ fn surname(a: &str) -> String {
     n.trim_matches(['{', '}']).to_string()
 }
 
+/// The first 4-digit run in `s` (a year inside a date like `2020-05-01`).
+fn first_year(s: &str) -> Option<String> {
+    s.as_bytes().windows(4).position(|w| w.iter().all(u8::is_ascii_digit)).map(|i| s[i..i + 4].to_string())
+}
+
 fn label(author: &str, year: &str) -> String {
     let names: Vec<String> = author.split(" and ").filter(|a| !a.trim().is_empty()).map(surname).collect();
     let who = match names.as_slice() {
@@ -112,7 +117,8 @@ pub fn parse(text: &str) -> Vec<BibEntry> {
         }
         let get = |k: &str| f.get(k).cloned().unwrap_or_default();
         let container = ["journal", "booktitle", "publisher"].iter().map(|k| get(k)).find(|v| !v.is_empty()).unwrap_or_default();
-        let (author, year) = (get("author"), get("year"));
+        let author = get("author");
+        let year = Some(get("year")).filter(|y| !y.is_empty()).or_else(|| first_year(&get("date"))).unwrap_or_default();
         out.push(BibEntry { label: label(&author, &year), key, author, year, title: get("title"), container });
     }
     out
@@ -161,7 +167,7 @@ pub fn parse_csl(text: &str) -> Result<Vec<BibEntry>, String> {
                 .or_else(|| {
                     // "literal"/"raw" dates: the first 4-digit run.
                     let raw = issued.and_then(|i| i.get("literal").or(i.get("raw"))).map(str_of).unwrap_or_default();
-                    raw.as_bytes().windows(4).position(|w| w.iter().all(u8::is_ascii_digit)).map(|i| raw[i..i + 4].to_string())
+                    first_year(&raw)
                 })
                 .unwrap_or_default();
             let container = ["container-title", "publisher"].iter().map(|k| get(k)).find(|v| !v.is_empty()).unwrap_or_default();
@@ -337,5 +343,14 @@ mod tests {
         assert_eq!(label("Jane Smith", "2020"), "Smith 2020");
         assert_eq!(label("{World Bank}", ""), "World Bank");
         assert_eq!(label("", "2001"), "2001");
+    }
+
+    #[test]
+    fn year_falls_back_to_date() {
+        let e = parse("@article{a, author={Smith, J}, date={2020-05-01}}");
+        assert_eq!((e[0].year.as_str(), e[0].label.as_str()), ("2020", "Smith 2020"));
+        assert_eq!(parse("@article{a, date={2020/2021}}")[0].year, "2020");
+        assert_eq!(parse("@article{a, year=1999, date={2020-05-01}}")[0].year, "1999");
+        assert_eq!(parse("@article{a, date={n.d.}}")[0].year, "");
     }
 }
