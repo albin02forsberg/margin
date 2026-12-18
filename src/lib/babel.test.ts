@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { srcAt, srcBlocks, resultsChange, diagramKey, headerArgs, tangleFiles, parseVars, named, callAt, babelJob, shellVars, blockArgs } from "./babel.ts";
+import { srcAt, srcBlocks, resultsChange, diagramKey, headerArgs, tangleFiles, parseVars, named, callAt, babelJob, shellVars, blockArgs, expandNoweb, type Tangled } from "./babel.ts";
 import { execFileSync } from "node:child_process";
 
 test("headerArgs reads :key value pairs, quoted values and bare keys", () => {
@@ -218,7 +218,7 @@ test("blockArgs merges #+PROPERTY: header-args, header-args:LANG, #+HEADER: line
   const [sh, py] = srcBlocks(t);
   assert.deepEqual(blockArgs(t, sh), { tangle: "near.sh", mkdirp: "yes", var: 'who="sh" x=1 y=2' });
   assert.deepEqual(blockArgs(t, py), { tangle: "all.sh", mkdirp: "yes" });
-  assert.deepEqual(tangleFiles(t, "n.org").map((f) => [f.path, f.blocks]), [["near.sh", 1], ["all.sh", 1]]);
+  assert.deepEqual((tangleFiles(t, "n.org") as Tangled[]).map((f) => [f.path, f.blocks]), [["near.sh", 1], ["all.sh", 1]]);
   assert.deepEqual(blockArgs("#+HEADER: :var a=1\r\n#+begin_src sh\r\n#+end_src", srcBlocks("#+HEADER: :var a=1\r\n#+begin_src sh\r\n#+end_src")[0]), { var: "a=1" });
 });
 
@@ -227,4 +227,54 @@ test("babelJob reads :var from #+PROPERTY: and #+HEADER:, the begin line winning
   const j = babelJob(t, t.indexOf("echo"));
   assert.ok(j && "src" in j);
   assert.deepEqual(new Map(j.vars), new Map([["a", "5"], ["b", "3"], ["c", "4"]]));
+});
+
+test("expandNoweb inserts named blocks with the line's prefix, nested, and leaves :noweb no and heredocs alone", () => {
+  const t = [
+    "#+NAME: greet",
+    "#+begin_src sh :noweb yes",
+    "  echo hi",
+    "  <<who>>",
+    "#+end_src",
+    "#+NAME: who",
+    "#+begin_src sh",
+    "echo me",
+    "echo <<raw>>",
+    "#+end_src",
+    "#+begin_src sh :noweb yes :tangle out.sh",
+    "main() {",
+    "  <<greet>>",
+    "}",
+    "cat <<EOF",
+    "x <<<y>>",
+    "EOF",
+    "#+end_src",
+    "#+begin_src sh :noweb no",
+    "<<greet>>",
+    "#+end_src",
+  ].join("\n");
+  const [greet, , main, off] = srcBlocks(t);
+  assert.deepEqual(expandNoweb(t, greet, "run"), { code: "  echo hi\n  echo me\n  echo <<raw>>" });
+  assert.deepEqual(expandNoweb(t, main, "run"), { code: "main() {\n  echo hi\n  echo me\n  echo <<raw>>\n}\ncat <<EOF\nx <<<y>>\nEOF" });
+  assert.deepEqual(expandNoweb(t, off, "run"), { code: "<<greet>>" });
+  assert.deepEqual(tangleFiles(t, "n.org"), [{ path: "out.sh", content: "main() {\n  echo hi\n  echo me\n  echo <<raw>>\n}\ncat <<EOF\nx <<<y>>\nEOF\n", exec: false, mkdirp: false, blocks: 1 }]);
+  const j = babelJob(t, t.indexOf("main()"));
+  assert.ok(j && "code" in j);
+  assert.equal(j.code, (expandNoweb(t, main, "run") as { code: string }).code);
+});
+
+test("expandNoweb follows :noweb per mode (also from #+PROPERTY:) and reports cycles and unknown names", () => {
+  const t = (args: string, body = "<<a>>") => `#+NAME: a\n#+begin_src sh\necho a\n#+end_src\n#+begin_src sh ${args}\n${body}\n#+end_src`;
+  const b = (s: string) => srcBlocks(s)[1];
+  assert.deepEqual(expandNoweb(t(":noweb tangle"), b(t(":noweb tangle")), "run"), { code: "<<a>>" });
+  assert.deepEqual(expandNoweb(t(":noweb tangle"), b(t(":noweb tangle")), "tangle"), { code: "echo a" });
+  assert.deepEqual(expandNoweb(t(":noweb eval"), b(t(":noweb eval")), "tangle"), { code: "<<a>>" });
+  assert.deepEqual(expandNoweb(t(":noweb maybe"), b(t(":noweb maybe")), "run"), { code: "<<a>>" });
+  const p = "#+PROPERTY: header-args :noweb yes\n" + t("");
+  assert.deepEqual(expandNoweb(p, b(p), "run"), { code: "echo a" });
+  assert.deepEqual(expandNoweb(t(":noweb yes", "<<nope>>"), b(t(":noweb yes", "<<nope>>")), "run"), { error: "<<nope>>: no code block named “nope” in this note; nothing ran." });
+  const cyc = "#+NAME: x\n#+begin_src sh :noweb yes\n<<y>>\n#+end_src\n#+NAME: y\n#+begin_src sh :noweb yes\n<<x>>\n#+end_src";
+  assert.deepEqual(expandNoweb(cyc, srcBlocks(cyc)[0], "run"), { error: "<<x>> is a cycle (x → y → x); nothing ran." });
+  assert.deepEqual(babelJob(cyc, 30), { error: "<<x>> is a cycle (x → y → x); nothing ran." });
+  assert.deepEqual(tangleFiles(cyc.replace(":noweb yes\n<<y>>", ":noweb yes :tangle o.sh\n<<y>>"), "n.org"), { error: "<<x>> is a cycle (x → y → x); nothing was tangled." });
 });

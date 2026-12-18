@@ -1677,7 +1677,7 @@
         if (lang === "mermaid") return flash("Mermaid blocks don't run: the diagram shows under the block.");
         if (!((cfg.config.babel_languages ?? []) as string[]).some((l) => l.trim().toLowerCase() === lang))
           return flash(`${src.lang ? `${src.lang} blocks` : "Blocks without a language"} don't run: list ${lang || "sh"} under “Run code blocks” in Settings (Space f c).`);
-        const key = `${path}\n${lang}\n${src.code}`, code = shellVars(run.vars) + src.code;
+        const key = `${path}\n${lang}\n${run.code}`, code = shellVars(run.vars) + run.code; // :noweb expanded, so an edited <<ref>> asks again
         if (!babelOk.has(key)) {
           const go = await pick({ prompt: `Run ${what} in ${cfg.notes}? It runs as you, with a 10 s limit:`, body: code || "(empty)", items: [{ label: "Run", value: true }, { label: "Cancel", value: false }] });
           if (go !== true) return view.focus();
@@ -1688,7 +1688,7 @@
         const r = await call<{ output: string; exit: number | null }>("babel_run", { lang: src.lang, code });
         // Edited or switched away while it ran: only write when the cursor still asks for the same run.
         const again = tab?.path === path ? at() : null, now = again && ("need" in again ? again.need : "src" in again ? again : null);
-        if (!now || now.src.code !== src.code || now.src.lang !== src.lang || now.name !== run.name || shellVars(now.vars) !== shellVars(run.vars))
+        if (!now || now.code !== run.code || now.src.lang !== src.lang || now.name !== run.name || shellVars(now.vars) !== shellVars(run.vars))
           return flash("The block changed while it ran; result not written.");
         view.dispatch({ changes: resultsChange(view.state.doc.toString(), now.at, r.output, now.name) });
         if (r.exit !== 0) return flash(`⚠ ${dep ? `“${run.name}”` : "The block"} ${r.exit == null ? "was stopped" : `exited with ${r.exit}`}.`);
@@ -1702,6 +1702,7 @@
   async function tangleNote() {
     if (!inFile()) return flash("Open a note first.");
     const note = tab.path!, files = tangleFiles(view.state.doc.toString(), base(note));
+    if ("error" in files) return flash(files.error);
     if (!files.length) return flash("No code blocks with :tangle in this note.");
     const lose = await call<string[]>("babel_tangle", { note, files, write: false });
     if (lose.length) {
