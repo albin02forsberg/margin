@@ -107,8 +107,9 @@ const EXT: Record<string, string> = { python: "py", shell: "sh", "emacs-lisp": "
 
 /** Org-babel-tangle for one note (NOTE: its file name): the blocks with `:tangle path` grouped by target in order,
  *  common indentation removed and joined by a blank line; `:tangle no` or none skips a block, `:tangle yes` names the
- *  file after the note (`notes.org` + sh → `notes.sh`). A file's first `:shebang` heads it. */
-export function tangleFiles(text: string, note: string): Tangled[] {
+ *  file after the note (`notes.org` + sh → `notes.sh`). A file's first `:shebang` heads it. `:noweb` references are
+ *  expanded; one that can't be is an error and nothing is tangled. */
+export function tangleFiles(text: string, note: string): Tangled[] | { error: string } {
   const out = new Map<string, Tangled & { parts: string[]; shebang: string }>(), file = fileArgs(text);
   for (const s of srcBlocks(text)) {
     const a = blockArgs(text, s, file);
@@ -117,8 +118,10 @@ export function tangleFiles(text: string, note: string): Tangled[] {
     if (p === "yes" && s.lang.toLowerCase() === "org") continue; // would overwrite the note itself
     if (p === "yes") p = note.replace(/\.org$/i, "") + "." + (EXT[s.lang.toLowerCase()] ?? s.lang.toLowerCase());
     p = p.replace(/\\/g, "/").replace(/^(\.\/)+/, "");
+    const c = expandNoweb(text, s, "tangle", file);
+    if ("error" in c) return c;
     const f = out.get(p) ?? { path: p, content: "", exec: false, mkdirp: false, blocks: 0, parts: [], shebang: "" };
-    f.parts.push(dedent(s.code.split("\n")).join("\n").replace(/\n+$/, ""));
+    f.parts.push(dedent(c.code.split("\n")).join("\n").replace(/\n+$/, ""));
     f.shebang ||= a.shebang ?? "";
     f.exec ||= !!a.shebang;
     f.mkdirp ||= a.mkdirp === "yes" || a.mkdirp === "t";
@@ -171,8 +174,8 @@ export function callAt(text: string, pos: number): Call | null {
 }
 
 /** A run Ctrl+Enter does: block SRC with shell variables VARS, its results written under AT (the block, or the
- *  `#+CALL:` line) as `#+RESULTS: NAME` (unnamed when NAME is ""). */
-export type Job = { src: Src; vars: [string, string][]; at: Pick<Src, "indent" | "end">; name: string };
+ *  `#+CALL:` line) as `#+RESULTS: NAME` (unnamed when NAME is ""). CODE: SRC's code, `:noweb` references expanded. */
+export type Job = { src: Src; code: string; vars: [string, string][]; at: Pick<Src, "indent" | "end">; name: string };
 
 /** A over B: B's keys win, except `:var`s, which are joined (A's first). */
 const mergeArgs = (a: Record<string, string>, b: Record<string, string>) =>
@@ -205,6 +208,29 @@ export function blockArgs(text: string, src: Src, file = fileArgs(text)): Record
 /** SRC's `:var` pairs (from all the places `blockArgs` reads). */
 const blockVars = (text: string, src: Src) => parseVars(blockArgs(text, src).var ?? "");
 
+/** The `:noweb` values that expand references when running and when tangling; any other value is org's `no`. */
+const NOWEB = { run: ["yes", "no-export", "strip-export", "eval"], tangle: ["yes", "tangle", "no-export", "strip-export"] };
+
+/** SRC's code with org's noweb references expanded for a run or tangling (MODE), when its `:noweb` asks for that:
+ *  each `<<name>>` (a plain name, so `cat <<EOF` stays) becomes the code of the block under `#+NAME: name`, expanded
+ *  the same way by its own `:noweb`, with the text before `<<` repeated on each of its lines. An unknown name or a
+ *  cycle (STACK: the names being expanded) is an error. `<<name()>>` (results) is not supported. */
+export function expandNoweb(text: string, src: Src, mode: "run" | "tangle", file = fileArgs(text), stack: string[] = []): { code: string } | { error: string } {
+  if (!NOWEB[mode].includes(blockArgs(text, src, file).noweb ?? "no")) return { code: src.code };
+  const me = nameAbove(text, src.from), st = me ? [...stack, me] : stack, nothing = mode === "run" ? "nothing ran" : "nothing was tangled";
+  let error = "";
+  const code = src.code.split("\n").map((l) => l.replace(/(?<!<)<<([^\s<>()"'$`]+)>>/g, (ref, name: string, off: number) => {
+    if (error) return ref;
+    if (st.includes(name)) return (error = `<<${name}>> is a cycle (${[...st, name].join(" → ")}); ${nothing}.`), ref;
+    const n = named(text, name)?.src;
+    if (!n) return (error = `<<${name}>>: no code block named “${name}” in this note; ${nothing}.`), ref;
+    const e = expandNoweb(text, n, mode, file, st);
+    if ("error" in e) return (error = e.error), ref;
+    return dedent(e.code.replace(/\n+$/, "").split("\n")).join("\n" + l.slice(0, off));
+  })).join("\n");
+  return error ? { error } : { code };
+}
+
 /** Values for `:var` PAIRS: `"quoted"` and numbers as written, any other value names a block's results (or a named
  *  result). A named block without results yet comes back as `need` (run it first), only one level deep; STACK
  *  holds the names being resolved, so a reference back to one is a cycle. */
@@ -219,8 +245,9 @@ export function resolveVars(text: string, pairs: [string, string][], stack: stri
     if (!n) return { error: `:var ${k}=${v}: no #+NAME: ${v} in this note; nothing ran.` };
     if (n.result != null) { vars.push([k, n.result]); continue; }
     if (deep) return { error: `“${v}” has no results yet: run it first (dependencies run one level deep).` };
-    const d = resolveVars(text, blockVars(text, n.src!), [...stack, v], true);
-    return "vars" in d ? { need: { src: n.src!, vars: d.vars, at: n.src!, name: v } } : d;
+    const d = resolveVars(text, blockVars(text, n.src!), [...stack, v], true), c = expandNoweb(text, n.src!, "run");
+    if ("error" in c) return c;
+    return "vars" in d ? { need: { src: n.src!, code: c.code, vars: d.vars, at: n.src!, name: v } } : d;
   }
   return { vars };
 }
@@ -234,8 +261,9 @@ export function babelJob(text: string, pos: number): Job | { need: Job } | { err
   if (!src) return { error: `No code block named “${name}” in this note.` };
   const pairs = new Map(blockVars(text, src));
   for (const [k, v] of call?.args ?? []) pairs.set(k, v);
-  const r = resolveVars(text, [...pairs], name ? [name] : []);
-  return "vars" in r ? { src, vars: r.vars, at: call ?? src, name: here ? name : "" } : r;
+  const r = resolveVars(text, [...pairs], name ? [name] : []), c = expandNoweb(text, src, "run");
+  if ("error" in c) return c;
+  return "vars" in r ? { src, code: c.code, vars: r.vars, at: call ?? src, name: here ? name : "" } : r;
 }
 
 /** VARS as `sh` assignments to put before a block's code, each value single-quoted (`'` as `'\''`), so `$()`,
