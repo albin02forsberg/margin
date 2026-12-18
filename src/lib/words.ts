@@ -19,7 +19,8 @@ export function wordCount(text: string, org = false) {
       }
       if (/^#\+(begin|end)_\w+/i.test(t) || /^#(\s|$)/.test(t)) continue;
       if (drawer) { drawer = !/^:END:$/i.test(t); continue; }
-      if (/^:[\w-]+:$/.test(t) && !/^:END:$/i.test(t)) { drawer = true; continue; }
+      // only a drawer closed by a later :END: hides text; an unterminated one counts as prose (#1507)
+      if (/^:[\w-]+:$/.test(t) && !/^:END:$/i.test(t) && lines.slice(i + 1).some((l) => /^:END:$/i.test(l.trim()))) { drawer = true; continue; }
       if (/^(SCHEDULED|DEADLINE|CLOSED):/.test(t)) continue;
       line = line.replace(/^\s*#\+\w+:/, "");
       if (/^\*+\s/.test(line)) line = line.replace(/\s:[\w@#%:-]+:\s*$/, "");

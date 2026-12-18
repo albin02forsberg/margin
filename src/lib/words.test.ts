@@ -101,3 +101,9 @@ test("wordCount: unterminated blocks and nested #+end_ (#1498)", () => {
   assert.equal(wordCount("a\n#+begin_src\nhidden words\n#+END_SRC\nb", true), 2);
   assert.equal(wordCount("a\n#+begin_src\nhidden\n#+end_srcfoo\nstill\n#+end_src\nb", true), 2);
 });
+
+test("wordCount: unterminated drawer counts as prose (#1507)", () => {
+  assert.equal(wordCount("intro\n:notes:\nthese are real words the user wrote\nand more here", true), 12);
+  assert.equal(wordCount("a\n:PROPERTIES:\n:ID: x\n:END:\nb", true), 2);
+  assert.equal(wordCount(":END:\n:foo:\nx y", true), 4);
+});
