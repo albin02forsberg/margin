@@ -109,9 +109,9 @@ const EXT: Record<string, string> = { python: "py", shell: "sh", "emacs-lisp": "
  *  common indentation removed and joined by a blank line; `:tangle no` or none skips a block, `:tangle yes` names the
  *  file after the note (`notes.org` + sh → `notes.sh`). A file's first `:shebang` heads it. */
 export function tangleFiles(text: string, note: string): Tangled[] {
-  const out = new Map<string, Tangled & { parts: string[]; shebang: string }>();
+  const out = new Map<string, Tangled & { parts: string[]; shebang: string }>(), file = fileArgs(text);
   for (const s of srcBlocks(text)) {
-    const a = headerArgs(text.slice(s.from).split("\n", 1)[0]);
+    const a = blockArgs(text, s, file);
     let p = a.tangle?.trim();
     if (!p || p === "no") continue;
     if (p === "yes" && s.lang.toLowerCase() === "org") continue; // would overwrite the note itself
@@ -174,8 +174,36 @@ export function callAt(text: string, pos: number): Call | null {
  *  `#+CALL:` line) as `#+RESULTS: NAME` (unnamed when NAME is ""). */
 export type Job = { src: Src; vars: [string, string][]; at: Pick<Src, "indent" | "end">; name: string };
 
-/** The `:var` pairs on SRC's `#+begin_src` line. */
-const blockVars = (text: string, src: Src) => parseVars(headerArgs(text.slice(src.from).split("\n", 1)[0]).var ?? "");
+/** A over B: B's keys win, except `:var`s, which are joined (A's first). */
+const mergeArgs = (a: Record<string, string>, b: Record<string, string>) =>
+  ({ ...a, ...b, ...(a.var && b.var ? { var: a.var + " " + b.var } : {}) });
+
+/** The note's `#+PROPERTY: header-args …` lines by language ("" for all languages; the last line per key wins).
+ *  Org's appending `header-args+` form is not supported and ignored. */
+export function fileArgs(text: string): Record<string, Record<string, string>> {
+  const out: Record<string, Record<string, string>> = {};
+  for (const m of text.matchAll(/^[ \t]*#\+property:[ \t]+header-args(?::([^\s+]+))?(?!\S)(.*)/gim))
+    out[(m[1] ?? "").toLowerCase()] = headerArgs(m[2] ?? "");
+  return out;
+}
+
+/** SRC's header arguments as org merges them, lowest precedence first: the note's `#+PROPERTY: header-args`, then
+ *  `header-args:LANG`, then the `#+HEADER:` lines right above the block (further up = lower), then the `#+begin_src`
+ *  line; `:var`s add up. FILE: `fileArgs(text)`, passed in when reading many blocks. */
+export function blockArgs(text: string, src: Src, file = fileArgs(text)): Record<string, string> {
+  const hs: string[] = [];
+  for (let e = src.from - 1; e > 0; ) { // E: the "\n" ending the line above; the same walk as nameAbove
+    const st = text.lastIndexOf("\n", e - 1) + 1, l = text.slice(st, e);
+    if (!AFFIL.test(l)) break;
+    const m = /^\s*#\+header:(.*)/i.exec(l);
+    if (m) hs.unshift(m[1]);
+    e = st - 1;
+  }
+  return [file[""] ?? {}, file[src.lang.toLowerCase()] ?? {}, ...hs.map(headerArgs), headerArgs(text.slice(src.from).split("\n", 1)[0])].reduce(mergeArgs);
+}
+
+/** SRC's `:var` pairs (from all the places `blockArgs` reads). */
+const blockVars = (text: string, src: Src) => parseVars(blockArgs(text, src).var ?? "");
 
 /** Values for `:var` PAIRS: `"quoted"` and numbers as written, any other value names a block's results (or a named
  *  result). A named block without results yet comes back as `need` (run it first), only one level deep; STACK
