@@ -98,7 +98,12 @@ pub fn parse(text: &str) -> Vec<BibEntry> {
         if matches!(kind.as_str(), "comment" | "preamble" | "string") || kind.is_empty() || kind.contains(char::is_whitespace) {
             continue;
         }
-        let body = &text[o + 1..end.saturating_sub(1).max(o + 1)];
+        // Unterminated entries run to EOF, so `end - 1` may fall inside a multi-byte char.
+        let mut stop = end.saturating_sub(1).max(o + 1);
+        while !text.is_char_boundary(stop) {
+            stop -= 1;
+        }
+        let body = &text[o + 1..stop];
         let mut parts = split_fields(body).into_iter();
         let key = parts.next().unwrap_or("").trim().to_string();
         if key.is_empty() {
@@ -256,6 +261,13 @@ pub fn bib_entries(s: State<App>, path: Option<PathBuf>, text: Option<String>) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unterminated_multibyte_entry_does_not_panic() {
+        assert_eq!(parse("@book{a, title={Café")[0].key, "a");
+        assert_eq!(parse("@book(a, title=(Café")[0].key, "a");
+        parse("@book{");
+    }
 
     #[test]
     fn parses_entries() {
