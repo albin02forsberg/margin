@@ -78,11 +78,13 @@ function resultsAt(text: string, end: number): { from: number; to: number; body:
 
 /** The edit that puts OUTPUT under block SRC (or a `#+CALL:` line) as `#+RESULTS:` + `: ` lines (org's verbatim
  *  form, which no output can close early), replacing the `#+RESULTS:` (and its result) that follows, if any.
- *  NAME gives org's named form `#+RESULTS: name`, which `:var` reads. */
-export function resultsChange(text: string, src: Pick<Src, "indent" | "end">, output: string, name = ""): { from: number; to: number; insert: string } {
-  const body = output.replace(/\n+$/, "");
-  const res = `${src.indent}#+RESULTS:${name ? " " + name : ""}` + (body ? "\n" + body.split("\n").map((l) => (l ? `${src.indent}: ${l}` : `${src.indent}:`)).join("\n") : "");
+ *  NAME gives org's named form `#+RESULTS: name`, which `:var` reads. APPEND (`:results append`) adds the `: `
+ *  lines after an existing result instead of replacing it. */
+export function resultsChange(text: string, src: Pick<Src, "indent" | "end">, output: string, name = "", append = false): { from: number; to: number; insert: string } {
+  const body = output.replace(/\n+$/, ""), lns = body ? "\n" + body.split("\n").map((l) => (l ? `${src.indent}: ${l}` : `${src.indent}:`)).join("\n") : "";
+  const res = `${src.indent}#+RESULTS:${name ? " " + name : ""}` + lns;
   const r = resultsAt(text, src.end);
+  if (r && append) return { from: r.to, to: r.to, insert: lns };
   return r ? { from: r.from, to: r.to, insert: res } : { from: src.end, to: src.end, insert: "\n\n" + res };
 }
 
@@ -129,6 +131,13 @@ export function tangleFiles(text: string, note: string): Tangled[] | { error: st
     out.set(p, f);
   }
   return [...out.values()].map(({ parts, shebang, ...f }) => ({ ...f, content: (shebang ? shebang + "\n" : "") + parts.join("\n\n") + "\n" }));
+}
+
+/** What `:results` (from `headerArgs`) does with a run's output: `silent` (status bar only), `none` (dropped),
+ *  `append` (added after the old result), else `replace` (the default; `output`, `value` etc. are ignored). */
+export function resultsMode(args: Record<string, string>): "replace" | "silent" | "none" | "append" {
+  const w = (args.results ?? "").toLowerCase().split(/\s+/);
+  return (["silent", "none", "append"] as const).find((m) => w.includes(m)) ?? "replace";
 }
 
 /** `name=value` pairs of a `:var` header argument or `#+CALL:` argument list (`x=totals, y="a b"`), values as written. */
