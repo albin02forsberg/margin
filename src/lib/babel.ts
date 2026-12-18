@@ -136,9 +136,13 @@ const AFFIL = /^\s*#\+(name|header|caption|attr_[\w-]+|plot)\s*:/i, NAME = /^\s*
 
 /** The `#+NAME:` among the keyword lines right above the line starting at FROM, else "". */
 function nameAbove(text: string, from: number): string {
-  const ls = text.slice(0, from).split("\n");
-  ls.pop();
-  for (let k = ls.length - 1; k >= 0 && AFFIL.test(ls[k]); k--) { const m = NAME.exec(ls[k]); if (m) return m[1]; }
+  for (let e = from - 1; e > 0; ) { // E: the "\n" ending the line above
+    const st = text.lastIndexOf("\n", e - 1) + 1, l = text.slice(st, e);
+    if (!AFFIL.test(l)) break;
+    const m = NAME.exec(l);
+    if (m) return m[1];
+    e = st - 1;
+  }
   return "";
 }
 
