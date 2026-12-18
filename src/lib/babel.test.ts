@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { srcAt, srcBlocks, resultsChange, diagramKey, headerArgs, tangleFiles, parseVars, named, callAt, babelJob, shellVars, blockArgs, expandNoweb, type Tangled } from "./babel.ts";
+import { srcAt, srcBlocks, resultsChange, diagramKey, headerArgs, tangleFiles, parseVars, named, callAt, babelJob, shellVars, blockArgs, expandNoweb, resultsMode, type Tangled } from "./babel.ts";
 import { execFileSync } from "node:child_process";
 
 test("headerArgs reads :key value pairs, quoted values and bare keys", () => {
@@ -38,6 +38,30 @@ test("tangleFiles groups blocks by target, in order, and skips the rest", () => 
   assert.deepEqual(tangleFiles("#+begin_src org :tangle yes\n* x\n#+end_src", "a.org"), []);
   assert.deepEqual(tangleFiles("#+begin_src sh\nls\n#+end_src", "a.org"), []);
   assert.deepEqual(tangleFiles("#+begin_src sh :tangle e.sh\n#+end_src", "a.org"), [{ path: "e.sh", content: "\n", exec: false, mkdirp: false, blocks: 1 }]);
+});
+
+test("resultsMode reads :results (silent, none, append; the rest replaces)", () => {
+  const m = (l: string) => resultsMode(headerArgs(`#+begin_src sh ${l}`));
+  assert.equal(m(""), "replace");
+  assert.equal(m(":results output"), "replace");
+  assert.equal(m(":results silent"), "silent");
+  assert.equal(m(":results none"), "none");
+  assert.equal(m(":results output append"), "append");
+  assert.equal(m(":results SILENT"), "silent");
+});
+
+test("resultsChange with append adds : lines after the old result, or writes plainly with none", () => {
+  const ap = (t: string, o: string, append = false) => t.slice(0, 0) + ((c) => t.slice(0, c.from) + c.insert + t.slice(c.to))(resultsChange(t, srcAt(t, 5)!, o, "", append));
+  const t = "#+begin_src sh\nx\n#+end_src\n\n#+RESULTS:\n: a\nafter";
+  assert.equal(ap(t, "b\nc", true), "#+begin_src sh\nx\n#+end_src\n\n#+RESULTS:\n: a\n: b\n: c\nafter");
+  const bare = "#+begin_src sh\nx\n#+end_src";
+  assert.equal(ap(bare, "b", true), ap(bare, "b"));
+});
+
+test("a :results silent dependency still resolves to a need job (runBlock writes it regardless)", () => {
+  const nb = "#+NAME: foo\n#+begin_src sh :results silent\necho 1\n#+end_src\n\n#+begin_src sh :var x=foo\necho $x\n#+end_src";
+  const j = babelJob(nb, nb.indexOf("echo $x")) as { need: { name: string } };
+  assert.equal(j.need.name, "foo");
 });
 
 test("diagramKey ignores indentation, escapes and blank lines (same fixture as export.rs)", () => {
@@ -277,4 +301,11 @@ test("expandNoweb follows :noweb per mode (also from #+PROPERTY:) and reports cy
   assert.deepEqual(expandNoweb(cyc, srcBlocks(cyc)[0], "run"), { error: "<<x>> is a cycle (x → y → x); nothing ran." });
   assert.deepEqual(babelJob(cyc, 30), { error: "<<x>> is a cycle (x → y → x); nothing ran." });
   assert.deepEqual(tangleFiles(cyc.replace(":noweb yes\n<<y>>", ":noweb yes :tangle o.sh\n<<y>>"), "n.org"), { error: "<<x>> is a cycle (x → y → x); nothing was tangled." });
+});
+
+test("resultsMode reads :results from #+HEADER and the file property", () => {
+  const t = "#+PROPERTY: header-args :results silent\n#+HEADER: :results append\n#+begin_src sh\necho 1\n#+end_src\n#+begin_src sh\necho 2\n#+end_src\n";
+  const [a, b] = srcBlocks(t);
+  assert.equal(resultsMode(blockArgs(t, a)), "append");
+  assert.equal(resultsMode(blockArgs(t, b)), "silent");
 });
