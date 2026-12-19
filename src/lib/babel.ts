@@ -330,12 +330,17 @@ export function varsFor(lang: string, vars: [string, string, string?][]): string
 /** CODE as org's `:results value` (the default) runs it for python and node: inside a function whose return value is
  *  printed (nothing for `None` / `undefined`), so `return 6*7` gives 42. `:results output` (RESULTS: the `:results`
  *  words), other languages and python with `from x import *` (not allowed in a function) run CODE as it is. Python
- *  lines are indented 4 spaces, those inside triple-quoted strings too (as in ob-python). */
-export function valueCode(lang: string, code: string, results = ""): string {
-  const l = lang.toLowerCase();
-  if (results.toLowerCase().split(/\s+/).includes("output")) return code;
-  if (/^python3?$/.test(l) && !/^\s*from\s+\S+\s+import\s+\*/m.test(code))
-    return `def __margin_main():\n${code.split("\n").map((s) => "    " + s).join("\n")}\n    pass\n__r = __margin_main()\nif __r is not None: print(__r)\n`;
-  if (/^(js|javascript|node)$/.test(l)) return `const __r = (function () {\n${code}\n})();\nif (__r !== undefined) console.log(__r);\n`;
-  return code;
+ *  lines are indented 4 spaces, those inside triple-quoted strings too (as in ob-python). VARS (`varsFor`) go before the
+ *  code, inside the python function so a `:var` can be reassigned. */
+export function valueCode(lang: string, code: string, results = "", vars = ""): string {
+  const l = lang.toLowerCase(), py = /^python3?$/.test(l);
+  // `from __future__` lines must come first in the file, ahead of the vars and any wrapper
+  const fut: string[] = [], rest = py ? (vars + code).split("\n").filter((s) => !/^from\s+__future__\s+import\b/.test(s) || !fut.push(s)).join("\n") : "";
+  const head = fut.length ? fut.join("\n") + "\n" : "";
+  if (results.toLowerCase().split(/\s+/).includes("output")) return py ? head + rest : vars + code;
+  // vars go inside the function, so reassigning one doesn't make it a local read before assignment
+  if (py && !/^\s*from\s+\S+\s+import\s+\*/m.test(code))
+    return `${head}def __margin_main():\n${rest.split("\n").map((s) => "    " + s).join("\n")}\n    pass\n__r = __margin_main()\nif __r is not None: print(__r)\n`;
+  if (/^(js|javascript|node)$/.test(l)) return `${vars}const __r = (function () {\n${code}\n})();\nif (__r !== undefined) console.log(__r);\n`;
+  return py ? head + rest : vars + code;
 }

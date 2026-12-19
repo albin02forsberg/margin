@@ -190,6 +190,17 @@ test("valueCode wraps python and node blocks so return gives the result, unless 
   }
 });
 
+test("valueCode puts vars inside the python function, so a :var can be reassigned; __future__ goes first", () => {
+  const v = varsFor("python", [["x", "3", "num"]]), run = (lang: string, bin: string, flag: string, code: string, res = "") => execFileSync(bin, [flag, valueCode(lang, code, res, varsFor(lang, [["x", "3", "num"]]))]).toString();
+  assert.equal(run("python", "python3", "-c", "x = x + 1\nreturn x"), "4\n");
+  assert.equal(run("python", "python3", "-c", "x += 1\nreturn x"), "4\n");
+  assert.equal(run("python", "python3", "-c", "from __future__ import annotations\nx += 1\nprint(x)", "output"), "4\n");
+  assert.equal(run("python", "python3", "-c", "from __future__ import annotations\nx += 1\nreturn x"), "4\n");
+  assert.equal(run("node", "node", "-e", "x += 1; return x"), "4\n");
+  assert.equal(valueCode("sh", "echo", "", "k='1'\n"), "k='1'\necho");
+  assert.ok(v.startsWith("x = 3"));
+});
+
 test("varsFor writes numbers and table results as numbers and lists, as org does (sh keeps strings)", () => {
   const tbl = "| name | n |\n|------+---|\n| it's \"q\" | 3 |\n| x | -1.5 |\n| 007 | |";
   const vars: [string, string, string][] = [["k", "3", "num"], ["s", "3", "str"], ["r", "42", "ref"], ["t", tbl, "ref"], ["w", "| a |", "str"]];
