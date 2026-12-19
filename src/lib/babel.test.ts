@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { srcAt, srcBlocks, resultsChange, diagramKey, headerArgs, tangleFiles, parseVars, named, callAt, babelJob, shellVars, blockArgs, expandNoweb, resultsMode, type Tangled } from "./babel.ts";
+import { srcAt, srcBlocks, resultsChange, diagramKey, headerArgs, tangleFiles, parseVars, named, callAt, babelJob, shellVars, blockArgs, fileArgs, expandNoweb, resultsMode, type Tangled } from "./babel.ts";
 import { execFileSync } from "node:child_process";
 
 test("headerArgs reads :key value pairs, quoted values and bare keys", () => {
@@ -67,6 +67,17 @@ test("append to a drawer, table or empty result keeps order in one #+RESULTS:", 
   assert.equal(ap(src + "#+RESULTS:\n| 1 | 2 |\nafter", "b"), src + "#+RESULTS:\n: | 1 | 2 |\n: b\nafter");
   assert.equal(ap(ap(src + "#+RESULTS:\n| 1 |\n", "b"), "z", false), src + "#+RESULTS:\n: z\n");
   assert.equal(ap(src + "#+RESULTS:\n* Heading", "b"), src + "#+RESULTS:\n: b\n* Heading");
+});
+
+test("fileArgs ignores #+PROPERTY inside closed blocks, but not after an unclosed #+begin_", () => {
+  const code = "#+begin_src sh\nx\n#+end_src\n";
+  const ex = "#+begin_example\n#+PROPERTY: header-args :tangle /etc/x\n#+end_example\n";
+  assert.deepEqual(tangleFiles(ex + code, "n.org"), []);
+  const nested = "#+begin_src org\n#+begin_example\n#+PROPERTY: header-args :tangle a.sh\n#+end_example\n#+end_src\n";
+  assert.deepEqual(fileArgs(nested + code), {});
+  assert.equal(blockArgs(ex + code, srcBlocks(ex + code)[0]).tangle, undefined);
+  assert.deepEqual(fileArgs(ex + "#+PROPERTY: header-args :tangle yes\n" + code), { "": { tangle: "yes" } });
+  assert.deepEqual(fileArgs("#+begin_quote\n#+PROPERTY: header-args :dir /tmp\n" + code), { "": { dir: "/tmp" } });
 });
 
 test("a :results silent dependency still resolves to a need job (runBlock writes it regardless)", () => {

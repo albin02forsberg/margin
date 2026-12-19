@@ -196,8 +196,16 @@ const mergeArgs = (a: Record<string, string>, b: Record<string, string>) =>
  *  Org's appending `header-args+` form is not supported and ignored. */
 export function fileArgs(text: string): Record<string, Record<string, string>> {
   const out: Record<string, Record<string, string>> = {};
-  for (const m of text.matchAll(/^[ \t]*#\+property:[ \t]+header-args(?::([^\s+]+))?(?!\S)(.*)/gim))
-    out[(m[1] ?? "").toLowerCase()] = headerArgs(m[2] ?? "");
+  const ls = text.split("\n");
+  for (let i = 0; i < ls.length; i++) {
+    const b = /^[ \t]*#\+begin_(\w+)/i.exec(ls[i]);
+    if (b) { // a closed block's lines are text, not keywords (an unclosed one is a paragraph)
+      const end = new RegExp(`^[ \\t]*#\\+end_${b[1]}\\b`, "i"), j = ls.findIndex((l, k) => k > i && end.test(l));
+      if (j > 0) { i = j; continue; }
+    }
+    const m = /^[ \t]*#\+property:[ \t]+header-args(?::([^\s+]+))?(?!\S)(.*)/i.exec(ls[i]);
+    if (m) out[(m[1] ?? "").toLowerCase()] = headerArgs(m[2] ?? "");
+  }
   return out;
 }
 
