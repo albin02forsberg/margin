@@ -218,7 +218,7 @@ fn expand_links(text: &str) -> String {
 }
 
 pub fn parse(text: &str, kw: &Kw) -> Doc {
-    let text = expand_links(&crate::crypt::strip(text));
+    let text = expand_links(&crate::babel::apply_exports(&crate::crypt::strip(text)));
     let lines: Vec<&str> = text.lines().collect();
     let mut d = Doc { title: None, subtitle: None, author: None, date: None, toc_opt: None, blocks: vec![], diagrams: HashMap::new(), anchors: HashMap::new(), prefix: String::new(), radio: None, toc: vec![], bib: Arc::default() };
     let b = blocks(&lines, kw, &mut d);
@@ -1394,6 +1394,18 @@ Some *bold* /italic/ _under_ =a<b= ~code~ +gone+ text, a*b*c and 3 + 4.\nSecond 
         let ok = html_body(&Doc { diagrams: dg("<svg><text>one = two</text></svg>"), ..parse(&text, &kw()) }, "x", Path::new(""), &Ids::new());
         assert!(ok.contains("<figure class=\"diagram\"><svg><text>one = two</text>"));
         assert!(!markdown(&Doc { diagrams: dg("<svg/>"), ..parse(&text, &kw()) }, "x", Path::new(""), &Ids::new()).contains("<svg"));
+    }
+
+    #[test]
+    fn babel_exports() {
+        let t = "#+begin_src sh :exports results\necho secretcode\n#+end_src\n\n#+RESULTS:\n: theoutput\n";
+        let h = html_body(&parse(t, &kw()), "x", Path::new(""), &Ids::new());
+        let m = markdown(&parse(t, &kw()), "x", Path::new(""), &Ids::new());
+        for s in [&h, &m] {
+            assert!(s.contains("theoutput") && !s.contains("secretcode"), "{s}");
+        }
+        let h = html_body(&parse(&t.replace("results", "code"), &kw()), "x", Path::new(""), &Ids::new());
+        assert!(h.contains("secretcode") && !h.contains("theoutput"), "{h}");
     }
 
     #[test]

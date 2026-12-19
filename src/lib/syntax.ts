@@ -54,7 +54,7 @@ const VALUES: Record<string, string[]> = { "clocktable:block": ["today", "yester
 /** `#+begin_src` languages: the ones `babel.rs` runs, and mermaid diagrams. */
 const LANGS: [string, string][] = [["sh", "runs with Ctrl+Enter (when listed in Run code blocks)"], ["shell", "runs as sh"], ["mermaid", "diagram shown under the block"]];
 /** Src header arguments `babel.ts` reads. */
-const HEADERS: [string, string][] = [["tangle", "file to tangle into, yes or no"], ["shebang", "first line of the tangled file, makes it executable"], ["mkdirp", "yes: create missing folders when tangling"], ["var", "x=NAME: a named result or value"]];
+const HEADERS: [string, string][] = [["tangle", "file to tangle into, yes or no"], ["shebang", "first line of the tangled file, makes it executable"], ["mkdirp", "yes: create missing folders when tangling"], ["var", "x=NAME: a named result or value"], ["exports", "code, results, both or none in exports"]];
 /** Property keys Margin reads (org.rs, links). */
 const PROPS: [string, string][] = [
   ["ID", "unique id for [[id:…]] links"], ["CUSTOM_ID", "anchor for [[#…]] links"], ["CATEGORY", "agenda category"], ["EFFORT", "estimate, 1:30"],

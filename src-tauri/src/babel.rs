@@ -147,6 +147,99 @@ pub fn babel_tangle(s: tauri::State<crate::App>, note: std::path::PathBuf, files
     tangle(&notes, &note, &files, write)
 }
 
+/// The last `:exports` value in the header arguments ARGS, lowercased ("" when it has none), if any.
+fn exports_arg(args: &str) -> Option<String> {
+    let w: Vec<&str> = args.split_whitespace().collect();
+    let i = w.iter().rposition(|t| t.eq_ignore_ascii_case(":exports"))?;
+    Some(w.get(i + 1).filter(|v| !v.starts_with(':')).map_or(String::new(), |v| v.trim_matches('"').to_lowercase()))
+}
+
+/// Index after the result starting at line J, as `resultEnd` in babel.ts: `: ` lines, an example/src/export block,
+/// a `:RESULTS:` drawer, `|` table lines or one file link. An unclosed block or drawer consumes nothing.
+fn result_end(ls: &[&str], mut j: usize) -> usize {
+    use regex::Regex;
+    use std::sync::LazyLock;
+    static BLK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^#\+begin_(example|src|export)\b").unwrap());
+    static FILE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^\[\[file:[^\]]*\]\]$").unwrap());
+    let t = |k: usize| ls.get(k).map_or("", |l| l.trim());
+    let fixed = |k: usize| t(k) == ":" || t(k).starts_with(": ");
+    let run = |mut j: usize, f: &dyn Fn(usize) -> bool| {
+        while j < ls.len() && f(j) {
+            j += 1;
+        }
+        j
+    };
+    let close = match BLK.captures(t(j)) {
+        Some(c) => Some(format!("#+end_{}", c[1].to_lowercase())),
+        None => t(j).eq_ignore_ascii_case(":results:").then(|| ":end:".to_string()),
+    };
+    if let Some(c) = close {
+        return (j + 1..ls.len()).find(|&k| t(k).to_lowercase().starts_with(&c)).map_or(j, |k| k + 1);
+    }
+    if fixed(j) {
+        j = run(j, &fixed);
+    } else if t(j).starts_with('|') {
+        j = run(j, &|k| t(k).starts_with('|'));
+    } else if FILE.is_match(t(j)) {
+        j += 1;
+    }
+    j
+}
+
+/// TEXT as org export sees it with `:exports` (#1532): `code` drops a src block's `#+RESULTS:`, `results` drops the
+/// block (with its `#+NAME:`/`#+HEADER:` lines) and keeps its results, `none` drops both, `both` keeps both. Read
+/// from `#+PROPERTY: header-args[:LANG]`, then the `#+HEADER:` lines above the block, then the begin line (last wins).
+/// No `:exports` (or an unknown value) keeps both, as Margin always exported; mermaid diagrams are left alone.
+pub fn apply_exports(text: &str) -> String {
+    use regex::Regex;
+    use std::collections::HashMap;
+    use std::sync::LazyLock;
+    static PROP: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?im)^[ \t]*#\+property:[ \t]+header-args(?::([^\s+]+))?(?:[ \t]+(.*))?$").unwrap());
+    static AFFIL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^\s*#\+(name|header|caption|attr_[\w-]+|plot)\s*:").unwrap());
+    static HEADER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^\s*#\+header:(.*)").unwrap());
+    static RESULTS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^\s*#\+results(\[[^\]]*\])?:").unwrap());
+    if !text.to_lowercase().contains(":exports") {
+        return text.to_string();
+    }
+    // Per language ("" for all), the last property line's `:exports`, as `fileArgs` in babel.ts.
+    let file: HashMap<String, Option<String>> = PROP.captures_iter(text).map(|c| (c.get(1).map_or("", |m| m.as_str()).to_lowercase(), c.get(2).and_then(|m| exports_arg(m.as_str())))).collect();
+    let ls: Vec<&str> = text.split_inclusive('\n').collect();
+    let low = |k: usize| ls[k].trim().to_lowercase();
+    let mut keep = vec![true; ls.len()];
+    let mut i = 0;
+    while i < ls.len() {
+        let t = low(i);
+        let Some(kind) = t.strip_prefix("#+begin_").map(|r| r.split(|c: char| !(c.is_alphanumeric() || c == '_')).next().unwrap_or("").to_string()) else {
+            i += 1;
+            continue;
+        };
+        // The end line as export.rs finds it; an unclosed block runs to the end, so nothing after it is a block.
+        let Some(j) = (i + 1..ls.len()).find(|&k| low(k) == format!("#+end_{kind}")) else { break };
+        if kind != "src" {
+            i = if kind == "quote" { i + 1 } else { j + 1 };
+            continue;
+        }
+        let after = ls[i].trim().get("#+begin_src".len()..).unwrap_or("");
+        let lang = after.split_whitespace().next().unwrap_or("").to_lowercase();
+        let a = (0..i).rev().take_while(|&k| AFFIL.is_match(ls[k])).last().unwrap_or(i);
+        let hs = (a..i).filter_map(|k| HEADER.captures(ls[k]).and_then(|c| exports_arg(&c[1])));
+        let at = |l: &str| file.get(l).cloned().flatten();
+        let mode = at("").into_iter().chain(at(&lang)).chain(hs).chain(exports_arg(after)).last().unwrap_or_default();
+        let r = (j + 1..ls.len()).find(|&k| !ls[k].trim().is_empty()).filter(|&k| RESULTS.is_match(ls[k]));
+        let res = r.map(|r| (r, result_end(&ls, r + 1)));
+        if lang != "mermaid" {
+            if matches!(mode.as_str(), "results" | "none") {
+                keep[a..=j].fill(false);
+            }
+            if let Some((r, e)) = res.filter(|_| matches!(mode.as_str(), "code" | "none")) {
+                keep[r..e].fill(false);
+            }
+        }
+        i = res.map_or(j + 1, |(_, e)| e);
+    }
+    ls.iter().zip(keep).filter(|x| x.1).map(|x| *x.0).collect()
+}
+
 #[cfg(not(unix))]
 fn sh(_: &str, _: &str, _: &Path, _: Duration) -> Result<Out, String> {
     Err("sh not available on this system".into())
@@ -237,6 +330,54 @@ fn sh(bin: &str, code: &str, cwd: &Path, timeout: Duration) -> Result<Out, Strin
         mark(exit.map_or("[killed by a signal]".into(), |c| format!("[exit {c}]")));
     }
     Ok(Out { output: text, exit })
+}
+
+#[cfg(test)]
+mod exports_tests {
+    use super::apply_exports;
+
+    const BLOCK: &str = "#+NAME: n\n#+begin_src sh{}\necho hi\n#+end_src\n\n#+RESULTS: n\n: hi\n\nafter\n";
+    fn with(args: &str) -> String {
+        apply_exports(&BLOCK.replace("{}", args))
+    }
+
+    #[test]
+    fn modes() {
+        assert_eq!(with(""), BLOCK.replace("{}", ""), "no :exports keeps both");
+        assert_eq!(with(" :exports both"), BLOCK.replace("{}", " :exports both"));
+        assert_eq!(with(" :exports junk"), BLOCK.replace("{}", " :exports junk"));
+        assert_eq!(with(" :exports code"), "#+NAME: n\n#+begin_src sh :exports code\necho hi\n#+end_src\n\n\nafter\n");
+        assert_eq!(with(" :exports results"), "\n#+RESULTS: n\n: hi\n\nafter\n");
+        assert_eq!(with(" :EXPORTS none :tangle no"), "\n\nafter\n");
+        // Other result shapes, and a block with no results yet.
+        let t = "#+begin_src sh :exports code\nx\n#+end_src\n#+RESULTS:\n#+begin_example\na\n#+end_example\n|a|\n";
+        assert_eq!(apply_exports(t), "#+begin_src sh :exports code\nx\n#+end_src\n|a|\n");
+        let t = "#+begin_src sh :exports code\nx\n#+end_src\n#+RESULTS:\n:results:\na\n:end:\nz\n";
+        assert_eq!(apply_exports(t), "#+begin_src sh :exports code\nx\n#+end_src\nz\n");
+        assert_eq!(apply_exports("#+begin_src sh :exports results\nx\n#+end_src\nz\n"), "z\n");
+    }
+
+    #[test]
+    fn precedence() {
+        let p = "#+PROPERTY: header-args :exports none\n";
+        assert_eq!(apply_exports(&format!("{p}{}", BLOCK.replace("{}", ""))), format!("{p}\n\nafter\n"));
+        let p = "#+PROPERTY: header-args :exports none\n#+PROPERTY: header-args:sh :exports results\n";
+        assert_eq!(apply_exports(&format!("{p}{}", BLOCK.replace("{}", ""))), format!("{p}\n#+RESULTS: n\n: hi\n\nafter\n"));
+        let h = "#+HEADER: :exports code\n";
+        assert_eq!(apply_exports(&format!("{p}{h}{}", BLOCK.replace("{}", ""))), format!("{p}{h}#+NAME: n\n#+begin_src sh\necho hi\n#+end_src\n\n\nafter\n"), "#+HEADER: beats the property");
+        assert_eq!(apply_exports(&format!("{h}{}", BLOCK.replace("{}", " :exports both"))), format!("{h}{}", BLOCK.replace("{}", " :exports both")), "the begin line beats #+HEADER:");
+    }
+
+    #[test]
+    fn only_real_blocks() {
+        let ex = "#+begin_example\n#+begin_src sh :exports none\nx\n#+end_src\n#+end_example\n";
+        assert_eq!(apply_exports(ex), ex);
+        let m = "#+begin_src mermaid :exports none\ngraph TD\n#+end_src\n";
+        assert_eq!(apply_exports(m), m);
+        let open = "#+begin_src sh :exports none\nx\n";
+        assert_eq!(apply_exports(open), open);
+        assert_eq!(apply_exports("#+begin_quote\n#+begin_src sh :exports none\nx\n#+end_src\n#+end_quote\n"), "#+begin_quote\n#+end_quote\n");
+    }
 }
 
 #[cfg(all(test, unix))]
