@@ -498,7 +498,7 @@
   /** The live breakpoint, for decisions that can't wait for the `narrow` state to catch up (#892). */
   const isNarrow = () => matchMedia("(max-width: 999px)").matches;
   $effect(() => {
-    const m = matchMedia("(max-width: 999px)"), f = () => (narrow = m.matches);
+    const m = matchMedia("(max-width: 999px)"), f = () => ((narrow = m.matches), checkDrawer());
     f();
     m.addEventListener("change", f);
     return () => m.removeEventListener("change", f);
@@ -509,6 +509,8 @@
   let drawerLeft = $state(false);
   const checkDrawer = () => void (drawerLeft = !!mainEl && getComputedStyle(mainEl).flexDirection === "row-reverse");
   $effect(() => { void [narrow, mainEl, cfg?.config.layout, cfg?.config.look]; tick().then(checkDrawer); });
+  /** A resize recheck covers CSS changes that flip no `narrow`/config state (#1543). */
+  $effect(() => { addEventListener("resize", checkDrawer); return () => removeEventListener("resize", checkDrawer); });
 
   /** Space w w: focus the other pane. */
   const swapPane = () => (isNarrow() ? undefined : focusPane(side ^ 1));
