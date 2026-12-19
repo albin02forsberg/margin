@@ -78,6 +78,14 @@ test("fileArgs ignores #+PROPERTY inside closed blocks, but not after an unclose
   assert.equal(blockArgs(ex + code, srcBlocks(ex + code)[0]).tangle, undefined);
   assert.deepEqual(fileArgs(ex + "#+PROPERTY: header-args :tangle yes\n" + code), { "": { tangle: "yes" } });
   assert.deepEqual(fileArgs("#+begin_quote\n#+PROPERTY: header-args :dir /tmp\n" + code), { "": { dir: "/tmp" } });
+  // an unclosed block, then another of the same kind: both are paragraphs; a closed one of another kind still hides its lines
+  assert.deepEqual(fileArgs("#+begin_quote\n#+begin_quote\n#+PROPERTY: header-args :dir /tmp\n#+begin_example\n#+PROPERTY: header-args :dir /x\n#+end_example\n"), { "": { dir: "/tmp" } });
+});
+
+test("fileArgs handles a large note with thousands of blocks and an unclosed one", () => {
+  const blk = "#+begin_src sh\necho x\n#+end_src\n" + "text\n".repeat(7);
+  const t = blk.repeat(3000) + "#+begin_quote\n" + blk.repeat(3000) + "#+PROPERTY: header-args :dir /tmp\n";
+  assert.deepEqual(fileArgs(t), { "": { dir: "/tmp" } });
 });
 
 test("a :results silent dependency still resolves to a need job (runBlock writes it regardless)", () => {

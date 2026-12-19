@@ -203,12 +203,15 @@ const mergeArgs = (a: Record<string, string>, b: Record<string, string>) =>
  *  Org's appending `header-args+` form is not supported and ignored. */
 export function fileArgs(text: string): Record<string, Record<string, string>> {
   const out: Record<string, Record<string, string>> = {};
-  const ls = text.split("\n");
+  const ls = text.split("\n"), open = new Set<string>(); // OPEN: block names with no end after the lines scanned so far
   for (let i = 0; i < ls.length; i++) {
-    const b = /^[ \t]*#\+begin_(\w+)/i.exec(ls[i]);
-    if (b) { // a closed block's lines are text, not keywords (an unclosed one is a paragraph)
-      const end = new RegExp(`^[ \\t]*#\\+end_${b[1]}\\b`, "i"), j = ls.findIndex((l, k) => k > i && end.test(l));
-      if (j > 0) { i = j; continue; }
+    const b = /^[ \t]*#\+begin_(\w+)/i.exec(ls[i]), nm = b?.[1].toLowerCase() ?? "";
+    if (b && !open.has(nm)) { // a closed block's lines are text, not keywords (an unclosed one is a paragraph)
+      const end = new RegExp(`^[ \\t]*#\\+end_${b[1]}\\b`, "i");
+      let j = i + 1;
+      while (j < ls.length && !end.test(ls[j])) j++;
+      if (j < ls.length) { i = j; continue; }
+      open.add(nm); // no end after i means none after any later line either
     }
     const m = /^[ \t]*#\+property:[ \t]+header-args(?::([^\s+]+))?(?!\S)(.*)/i.exec(ls[i]);
     if (m) out[(m[1] ?? "").toLowerCase()] = headerArgs(m[2] ?? "");
@@ -232,7 +235,7 @@ export function blockArgs(text: string, src: Src, file = fileArgs(text)): Record
 }
 
 /** SRC's `:var` pairs (from all the places `blockArgs` reads). */
-const blockVars = (text: string, src: Src) => parseVars(blockArgs(text, src).var ?? "");
+const blockVars = (text: string, src: Src, file = fileArgs(text)) => parseVars(blockArgs(text, src, file).var ?? "");
 
 /** The `:noweb` values that expand references when running and when tangling; any other value is org's `no`. */
 const NOWEB = { run: ["yes", "no-export", "strip-export", "eval"], tangle: ["yes", "tangle", "no-export", "strip-export"] };
@@ -277,7 +280,7 @@ const NUM = /^-?(0|[1-9]\d*)(\.\d+)?$/;
 /** Values for `:var` PAIRS: `"quoted"` and numbers as written, any other value names a block's results (or a named
  *  result). A named block without results yet comes back as `need` (run it first), only one level deep; STACK
  *  holds the names being resolved, so a reference back to one is a cycle. */
-export function resolveVars(text: string, pairs: [string, string][], stack: string[] = [], deep = false): { vars: Var[] } | { need: Job } | { error: string } {
+export function resolveVars(text: string, pairs: [string, string][], stack: string[] = [], deep = false, file = fileArgs(text)): { vars: Var[] } | { need: Job } | { error: string } {
   const vars: Var[] = [];
   for (const [k, v] of pairs) {
     if (!/^[A-Za-z_]\w*$/.test(k)) return { error: `:var ${k}: not a shell variable name.` };
@@ -289,7 +292,7 @@ export function resolveVars(text: string, pairs: [string, string][], stack: stri
     if (!n) return { error: `:var ${k}=${v}: no #+NAME: ${v} in this note; nothing ran.` };
     if (n.result != null) { vars.push([k, n.result, "ref"]); continue; }
     if (deep) return { error: `“${v}” has no results yet: run it first (dependencies run one level deep).` };
-    const d = resolveVars(text, blockVars(text, n.src!), [...stack, v], true), c = expandNoweb(text, n.src!, "run");
+    const d = resolveVars(text, blockVars(text, n.src!, file), [...stack, v], true, file), c = expandNoweb(text, n.src!, "run", file);
     if ("error" in c) return c;
     return "vars" in d ? { need: { src: n.src!, code: c.code, vars: d.vars, at: n.src!, name: v } } : d;
   }
@@ -303,9 +306,9 @@ export function babelJob(text: string, pos: number): Job | { need: Job } | { err
   if (!here && !call) return null;
   const name = here ? nameAbove(text, here.from) : call!.name, src = here ?? named(text, name)?.src;
   if (!src) return { error: `No code block named “${name}” in this note.` };
-  const pairs = new Map(blockVars(text, src));
+  const file = fileArgs(text), pairs = new Map(blockVars(text, src, file));
   for (const [k, v] of call?.args ?? []) pairs.set(k, v);
-  const r = resolveVars(text, [...pairs], name ? [name] : []), c = expandNoweb(text, src, "run");
+  const r = resolveVars(text, [...pairs], name ? [name] : [], false, file), c = expandNoweb(text, src, "run", file);
   if ("error" in c) return c;
   return "vars" in r ? { src, code: c.code, vars: r.vars, at: call ?? src, name: here ? name : "" } : r;
 }
