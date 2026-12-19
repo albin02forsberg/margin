@@ -419,6 +419,11 @@ mod tests {
                 assert_eq!(run(&[lang.into()], lang, code, &tmp, TIMEOUT).unwrap().output, "2\n", "{lang}");
             }
         }
+        // `:results value`, as babel.ts `valueCode` wraps `return 6 * 7` for python3 -c.
+        if std::process::Command::new("python3").arg("--version").output().is_ok() {
+            let code = "def __margin_main():\n    return 6 * 7\n    pass\n__r = __margin_main()\nif __r is not None: print(__r)\n";
+            assert_eq!(run(&["python".into()], "python", code, &tmp, TIMEOUT).unwrap().output, "42\n");
+        }
     }
 
     #[test]

@@ -136,7 +136,7 @@ export function tangleFiles(text: string, note: string): Tangled[] | { error: st
 }
 
 /** What `:results` (from `headerArgs`) does with a run's output: `silent` (status bar only), `none` (dropped),
- *  `append` (added after the old result), else `replace` (the default; `output`, `value` etc. are ignored). */
+ *  `append` (added after the old result), else `replace` (the default; `output` / `value` is `valueCode`'s, others are ignored). */
 export function resultsMode(args: Record<string, string>): "replace" | "silent" | "none" | "append" {
   const w = (args.results ?? "").toLowerCase().split(/\s+/);
   return (["silent", "none", "append"] as const).find((m) => w.includes(m)) ?? "replace";
@@ -305,4 +305,17 @@ export function varsFor(lang: string, vars: [string, string][]): string {
   if (l === "ruby") return vars.map(([k, v]) => `${k} = ${sq(v)}\n`).join("");
   if (l === "perl") return vars.map(([k, v]) => `$${k} = ${sq(v)};\n`).join("");
   return shellVars(vars);
+}
+
+/** CODE as org's `:results value` (the default) runs it for python and node: inside a function whose return value is
+ *  printed (nothing for `None` / `undefined`), so `return 6*7` gives 42. `:results output` (RESULTS: the `:results`
+ *  words), other languages and python with `from x import *` (not allowed in a function) run CODE as it is. Python
+ *  lines are indented 4 spaces, those inside triple-quoted strings too (as in ob-python). */
+export function valueCode(lang: string, code: string, results = ""): string {
+  const l = lang.toLowerCase();
+  if (results.toLowerCase().split(/\s+/).includes("output")) return code;
+  if (/^python3?$/.test(l) && !/^\s*from\s+\S+\s+import\s+\*/m.test(code))
+    return `def __margin_main():\n${code.split("\n").map((s) => "    " + s).join("\n")}\n    pass\n__r = __margin_main()\nif __r is not None: print(__r)\n`;
+  if (/^(js|javascript|node)$/.test(l)) return `const __r = (function () {\n${code}\n})();\nif (__r !== undefined) console.log(__r);\n`;
+  return code;
 }

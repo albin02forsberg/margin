@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { srcAt, srcBlocks, resultsChange, diagramKey, headerArgs, tangleFiles, parseVars, named, callAt, babelJob, shellVars, varsFor, blockArgs, fileArgs, expandNoweb, resultsMode, type Tangled } from "./babel.ts";
+import { srcAt, srcBlocks, resultsChange, diagramKey, headerArgs, tangleFiles, parseVars, named, callAt, babelJob, shellVars, varsFor, valueCode, blockArgs, fileArgs, expandNoweb, resultsMode, type Tangled } from "./babel.ts";
 import { execFileSync } from "node:child_process";
 
 test("headerArgs reads :key value pairs, quoted values and bare keys", () => {
@@ -168,6 +168,26 @@ test("varsFor writes string variables in the block's language", () => {
   if (has("node")) assert.equal(run("node", "-e", "node", "process.stdout.write(x)"), v);
   if (has("ruby")) assert.equal(run("ruby", "-e", "ruby", "print x"), v);
   if (has("perl")) assert.equal(run("perl", "-e", "perl", "print $x"), v);
+});
+
+test("valueCode wraps python and node blocks so return gives the result, unless :results output", () => {
+  assert.equal(valueCode("python", "x = 1\n\nreturn x"), "def __margin_main():\n    x = 1\n    \n    return x\n    pass\n__r = __margin_main()\nif __r is not None: print(__r)\n");
+  assert.equal(valueCode("Python3", 's = """a\nb"""', "value"), 'def __margin_main():\n    s = """a\n    b"""\n    pass\n__r = __margin_main()\nif __r is not None: print(__r)\n', "triple-quoted text is indented too, as in ob-python");
+  assert.equal(valueCode("node", "return 1"), "const __r = (function () {\nreturn 1\n})();\nif (__r !== undefined) console.log(__r);\n");
+  for (const [lang, code, res] of [["python", "return 1", "output"], ["node", "return 1", "replace OUTPUT"], ["python", "from math import *\nprint(pi)", ""], ["sh", "echo 1", ""], ["ruby", "puts 1", ""], ["perl", "print 1", "value"]])
+    assert.equal(valueCode(lang, code, res), code, `${lang} ${res}`);
+  const has = (b: string) => { try { execFileSync(b, ["--version"], { stdio: "ignore" }); return true; } catch { return false; } };
+  const run = (bin: string, flag: string, lang: string, code: string, res = "") => execFileSync(bin, [flag, varsFor(lang, [["k", "3"]]) + valueCode(lang, code, res)]).toString();
+  if (has("python3")) {
+    assert.equal(run("python3", "-c", "python", "def f(n):\n  return n * 2\nreturn f(6) + len(k)"), "13\n");
+    assert.equal(run("python3", "-c", "python", "print('hi')"), "hi\n", "nothing returned: no None line");
+    assert.equal(run("python3", "-c", "python", ""), "", "an empty block runs");
+    assert.equal(run("python3", "-c", "python", "print('hi')", "output"), "hi\n");
+  }
+  if (has("node")) {
+    assert.equal(run("node", "-e", "node", "const f = (n) => n * 2;\nreturn f(6) + k.length"), "13\n");
+    assert.equal(run("node", "-e", "node", "console.log('hi')"), "hi\n");
+  }
 });
 
 const nb = [
