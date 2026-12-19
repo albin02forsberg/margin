@@ -66,25 +66,27 @@ function resultBody(ls: Line[], i: number, j: number): string {
 }
 
 /** The `#+RESULTS:` line (and its result) right after the line ending at END, blank lines skipped, else null. */
-function resultsAt(text: string, end: number): { from: number; to: number; body: string } | null {
+function resultsAt(text: string, end: number): { from: number; to: number; body: string; head: string; colon: boolean; empty: boolean } | null {
   if (end >= text.length) return null;
   const base = end + 1, ls = lines(text.slice(base));
   let i = 0;
   while (i < ls.length && !ls[i].text.trim()) i++;
   if (i === ls.length || !RESULTS.test(ls[i].text)) return null;
   const j = resultEnd(ls, i + 1);
-  return { from: base + ls[i].from, to: base + ls[j - 1].to, body: resultBody(ls, i + 1, j) };
+  return { from: base + ls[i].from, to: base + ls[j - 1].to, body: resultBody(ls, i + 1, j), head: ls[i].text, colon: j > i + 1 && /^\s*:( |$)/.test(ls[i + 1].text), empty: j === i + 1 };
 }
 
 /** The edit that puts OUTPUT under block SRC (or a `#+CALL:` line) as `#+RESULTS:` + `: ` lines (org's verbatim
  *  form, which no output can close early), replacing the `#+RESULTS:` (and its result) that follows, if any.
  *  NAME gives org's named form `#+RESULTS: name`, which `:var` reads. APPEND (`:results append`) adds the `: `
- *  lines after an existing result instead of replacing it. */
+ *  lines after an existing result instead of replacing it; a result that is not `: ` lines (drawer, table, block) is
+ *  first turned into `: ` lines (a drawer already holding `: ` lines becomes `: : x`) so the order is kept. */
 export function resultsChange(text: string, src: Pick<Src, "indent" | "end">, output: string, name = "", append = false): { from: number; to: number; insert: string } {
-  const body = output.replace(/\n+$/, ""), lns = body ? "\n" + body.split("\n").map((l) => (l ? `${src.indent}: ${l}` : `${src.indent}:`)).join("\n") : "";
+  const colon = (t: string) => t.split("\n").map((l) => (l ? `${src.indent}: ${l}` : `${src.indent}:`)).join("\n");
+  const body = output.replace(/\n+$/, ""), lns = body ? "\n" + colon(body) : "";
   const res = `${src.indent}#+RESULTS:${name ? " " + name : ""}` + lns;
   const r = resultsAt(text, src.end);
-  if (r && append) return { from: r.to, to: r.to, insert: lns };
+  if (r && append) return r.colon || r.empty ? { from: r.to, to: r.to, insert: lns } : { from: r.from, to: r.to, insert: r.head + "\n" + colon(r.body) + lns };
   return r ? { from: r.from, to: r.to, insert: res } : { from: src.end, to: src.end, insert: "\n\n" + res };
 }
 

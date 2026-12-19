@@ -58,6 +58,17 @@ test("resultsChange with append adds : lines after the old result, or writes pla
   assert.equal(ap(bare, "b", true), ap(bare, "b"));
 });
 
+test("append to a drawer, table or empty result keeps order in one #+RESULTS:", () => {
+  const ap = (t: string, o: string, append = true) => ((c) => t.slice(0, c.from) + c.insert + t.slice(c.to))(resultsChange(t, srcAt(t, 5)!, o, "", append));
+  const src = "#+begin_src sh\nx\n#+end_src\n\n";
+  assert.equal(ap(src + "#+RESULTS[abc]:\n:RESULTS:\na\n:END:\nafter", "b"), src + "#+RESULTS[abc]:\n: a\n: b\nafter");
+  const two = ap(ap(src + "#+RESULTS:\n:RESULTS:\na\n:END:\n", "b"), "c");
+  assert.equal(two, src + "#+RESULTS:\n: a\n: b\n: c\n");
+  assert.equal(ap(src + "#+RESULTS:\n| 1 | 2 |\nafter", "b"), src + "#+RESULTS:\n: | 1 | 2 |\n: b\nafter");
+  assert.equal(ap(ap(src + "#+RESULTS:\n| 1 |\n", "b"), "z", false), src + "#+RESULTS:\n: z\n");
+  assert.equal(ap(src + "#+RESULTS:\n* Heading", "b"), src + "#+RESULTS:\n: b\n* Heading");
+});
+
 test("a :results silent dependency still resolves to a need job (runBlock writes it regardless)", () => {
   const nb = "#+NAME: foo\n#+begin_src sh :results silent\necho 1\n#+end_src\n\n#+begin_src sh :var x=foo\necho $x\n#+end_src";
   const j = babelJob(nb, nb.indexOf("echo $x")) as { need: { name: string } };
