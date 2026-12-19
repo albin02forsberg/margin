@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { srcAt, srcBlocks, resultsChange, diagramKey, headerArgs, tangleFiles, parseVars, named, callAt, babelJob, shellVars, varsFor, valueCode, blockArgs, fileArgs, expandNoweb, resultsMode, type Tangled } from "./babel.ts";
+import { srcAt, srcBlocks, resultsChange, diagramKey, headerArgs, tangleFiles, parseVars, named, callAt, babelJob, shellVars, varsFor, valueCode, blockArgs, fileArgs, expandNoweb, resultsMode, resultsStatus, type Tangled } from "./babel.ts";
 import { execFileSync } from "node:child_process";
 
 test("headerArgs reads :key value pairs, quoted values and bare keys", () => {
@@ -401,4 +401,18 @@ test("tangleFiles expands <<refs>> in a large note, first duplicate name wins", 
   const r = tangleFiles(t, "n.org");
   assert.ok(Array.isArray(r));
   assert.equal(r[0].content, Array.from({ length: n }, (_, i) => `echo ${i}`).join("\n") + "\n");
+});
+
+test("expandNoweb: with several refs on a line, the prefix holds earlier refs as their last line", () => {
+  const run = (a: string) => { const t = `#+NAME: a\n#+begin_src sh\n${a}\n#+end_src\n#+NAME: b\n#+begin_src sh\nB1\nB2\n#+end_src\n#+begin_src sh :noweb yes\nx <<a>> <<b>>\n#+end_src`; return expandNoweb(t, srcAt(t, t.indexOf("x <<a"))!, "run"); };
+  assert.deepEqual(run("A"), { code: "x A B1\nx A B2" });
+  assert.deepEqual(run("A1\nA2"), { code: "x A1\nx A2 B1\nx A2 B2" });
+});
+
+test("resultsStatus: none stays quiet, silent shows the first line, a failure always warns", () => {
+  assert.equal(resultsStatus("none", 0, "hi"), "");
+  assert.equal(resultsStatus("silent", 0, "\nhi\nyo"), "Ran the block: hi");
+  assert.equal(resultsStatus("silent", 0, ""), "Ran the block.");
+  assert.equal(resultsStatus("none", 2, ""), "⚠ The block exited with 2.");
+  assert.equal(resultsStatus("silent", null, ""), "⚠ The block was stopped.");
 });

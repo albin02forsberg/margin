@@ -14,7 +14,7 @@
   import type { ChangeSet, ChangeSpec, EditorState } from "@codemirror/state";
   import * as ed from "$lib/editor";
   import { linkFor, asUrl, asWebUrl } from "$lib/weblink";
-  import { babelJob, resultsChange, resultsMode, blockArgs, varsFor, valueCode, tangleFiles } from "$lib/babel";
+  import { babelJob, resultsChange, resultsMode, resultsStatus, blockArgs, varsFor, valueCode, tangleFiles } from "$lib/babel";
   import { svgs } from "$lib/diagram";
   import { accepted, changeLabel, hitKey, type Hit as ReplaceHit } from "$lib/replace";
   import { affectsBibKeywords, bibKeywords, citeText, type BibEntry } from "$lib/cite";
@@ -1696,9 +1696,7 @@
         // :results silent / none leave the note alone (a dependency always writes, or :var could never read it).
         const mode = dep ? "replace" : resultsMode(blockArgs(view.state.doc.toString(), now.src));
         if (mode === "silent" || mode === "none") {
-          if (r.exit !== 0) return flash(`⚠ The block ${r.exit == null ? "was stopped" : `exited with ${r.exit}`}.`);
-          const first = mode === "silent" ? r.output.split("\n").find((l) => l.trim()) : "";
-          return flash(first ? `Ran the block: ${first}` : "Ran the block.");
+          return flash(resultsStatus(mode, r.exit, r.output));
         }
         view.dispatch({ changes: resultsChange(view.state.doc.toString(), now.at, r.output, now.name, mode === "append") });
         if (r.exit !== 0) return flash(`⚠ ${dep ? `“${run.name}”` : "The block"} ${r.exit == null ? "was stopped" : `exited with ${r.exit}`}.`);
