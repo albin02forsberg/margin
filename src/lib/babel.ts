@@ -193,7 +193,7 @@ export function callAt(text: string, pos: number): Call | null {
 
 /** A run Ctrl+Enter does: block SRC with shell variables VARS, its results written under AT (the block, or the
  *  `#+CALL:` line) as `#+RESULTS: NAME` (unnamed when NAME is ""). CODE: SRC's code, `:noweb` references expanded. */
-export type Job = { src: Src; code: string; vars: [string, string][]; at: Pick<Src, "indent" | "end">; name: string };
+export type Job = { src: Src; code: string; vars: Var[]; at: Pick<Src, "indent" | "end">; name: string };
 
 /** A over B: B's keys win, except `:var`s, which are joined (A's first). */
 const mergeArgs = (a: Record<string, string>, b: Record<string, string>) =>
@@ -257,19 +257,26 @@ export function expandNoweb(text: string, src: Src, mode: "run" | "tangle", file
   return error ? { error } : { code };
 }
 
+/** A resolved `:var`: name, value and what it was: a `"quoted"` string, a number or a named result (`ref`). */
+export type Var = [string, string, "str" | "num" | "ref"];
+
+/** A number `varsFor` writes bare (no leading zeros: `007` stays text, and is no python literal). */
+const NUM = /^-?(0|[1-9]\d*)(\.\d+)?$/;
+
 /** Values for `:var` PAIRS: `"quoted"` and numbers as written, any other value names a block's results (or a named
  *  result). A named block without results yet comes back as `need` (run it first), only one level deep; STACK
  *  holds the names being resolved, so a reference back to one is a cycle. */
-export function resolveVars(text: string, pairs: [string, string][], stack: string[] = [], deep = false): { vars: [string, string][] } | { need: Job } | { error: string } {
-  const vars: [string, string][] = [];
+export function resolveVars(text: string, pairs: [string, string][], stack: string[] = [], deep = false): { vars: Var[] } | { need: Job } | { error: string } {
+  const vars: Var[] = [];
   for (const [k, v] of pairs) {
     if (!/^[A-Za-z_]\w*$/.test(k)) return { error: `:var ${k}: not a shell variable name.` };
-    const lit = /^"([^"]*)"$/.exec(v)?.[1] ?? (/^-?\d+(\.\d+)?$/.test(v) ? v : null);
-    if (lit != null) { vars.push([k, lit]); continue; }
+    const q = /^"([^"]*)"$/.exec(v)?.[1];
+    if (q != null) { vars.push([k, q, "str"]); continue; }
+    if (/^-?\d+(\.\d+)?$/.test(v)) { vars.push([k, v, NUM.test(v) ? "num" : "str"]); continue; }
     if (stack.includes(v)) return { error: `:var ${k}=${v} is a cycle (${[...stack, v].join(" → ")}); nothing ran.` };
     const n = named(text, v);
     if (!n) return { error: `:var ${k}=${v}: no #+NAME: ${v} in this note; nothing ran.` };
-    if (n.result != null) { vars.push([k, n.result]); continue; }
+    if (n.result != null) { vars.push([k, n.result, "ref"]); continue; }
     if (deep) return { error: `“${v}” has no results yet: run it first (dependencies run one level deep).` };
     const d = resolveVars(text, blockVars(text, n.src!), [...stack, v], true), c = expandNoweb(text, n.src!, "run");
     if ("error" in c) return c;
@@ -294,17 +301,30 @@ export function babelJob(text: string, pos: number): Job | { need: Job } | { err
 
 /** VARS as `sh` assignments to put before a block's code, each value single-quoted (`'` as `'\''`), so `$()`,
  *  backquotes and quotes in a value stay text. */
-export const shellVars = (vars: [string, string][]) => vars.map(([k, v]) => `${k}='${v.replace(/'/g, "'\\''")}'\n`).join("");
+export const shellVars = (vars: [string, string, string?][]) => vars.map(([k, v]) => `${k}='${v.replace(/'/g, "'\\''")}'\n`).join("");
 
-/** `shellVars` for LANG: string assignments in that language (values stay strings). Python and node take a JSON
- *  literal; ruby and perl a single-quoted one (`#{}` / `$x` stay text). Perl's `$k` clashes with `use strict` and
- *  node's with a `const k` of the block's own. */
-export function varsFor(lang: string, vars: [string, string][]): string {
+/** The rows of an org table (every line starts with `|`; `|-` rules dropped, cells trimmed), else null. */
+function tableRows(v: string): string[][] | null {
+  const ls = v.split("\n").map((l) => l.trim());
+  if (!ls.every((l) => l.startsWith("|"))) return null;
+  return ls.filter((l) => !l.startsWith("|-")).map((l) => l.replace(/^\||\|$/g, "").split("|").map((c) => c.trim()));
+}
+
+/** `shellVars` for LANG: assignments in that language. Python and node take a JSON literal, ruby and perl a
+ *  single-quoted one (`#{}` / `$x` stay text). As in org, a number (written, or a result like `: 42`) is a number and
+ *  a table result a list of rows (perl: an array ref), numeric cells as numbers; the rest are strings, and sh keeps
+ *  strings only. Perl's `$k` clashes with `use strict` and node's with a `const k` of the block's own. */
+export function varsFor(lang: string, vars: [string, string, string?][]): string {
   const l = lang.toLowerCase(), sq = (v: string) => `'${v.replace(/[\\']/g, "\\$&")}'`;
-  if (/^(python3?|js|javascript|node)$/.test(l)) return vars.map(([k, v]) => `${k} = ${JSON.stringify(v)}\n`).join("");
-  if (l === "ruby") return vars.map(([k, v]) => `${k} = ${sq(v)}\n`).join("");
-  if (l === "perl") return vars.map(([k, v]) => `$${k} = ${sq(v)};\n`).join("");
-  return shellVars(vars);
+  const str = /^(python3?|js|javascript|node)$/.test(l) ? (v: string) => JSON.stringify(v) : l === "ruby" || l === "perl" ? sq : null;
+  if (!str) return shellVars(vars);
+  const cell = (c: string) => (NUM.test(c) ? c : str(c));
+  const lit = ([, v, kind]: [string, string, string?]) => {
+    const rows = kind === "ref" ? tableRows(v) : null;
+    if (rows) return `[${rows.map((r) => `[${r.map(cell).join(", ")}]`).join(", ")}]`;
+    return kind === "num" || kind === "ref" ? cell(v) : str(v);
+  };
+  return vars.map((x) => (l === "perl" ? `$${x[0]} = ${lit(x)};\n` : `${x[0]} = ${lit(x)}\n`)).join("");
 }
 
 /** CODE as org's `:results value` (the default) runs it for python and node: inside a function whose return value is
