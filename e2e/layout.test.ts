@@ -8,6 +8,8 @@ const width = (w: number) => browser.waitUntil(async () => {
   return Math.abs((await browser.execute(() => innerWidth)) - w) < 40;
 }, { timeoutMsg: `window did not resize to ${w}` });
 const drawer = (on: boolean) => browser.waitUntil(async () => (await browser.execute(() => getComputedStyle([...document.querySelectorAll<HTMLElement>(".links")].find((e) => e.offsetParent)!).position === "absolute")) === on, { timeoutMsg: `links drawer not ${on ? "on" : "off"}` });
+// Wait for `main`'s drawer-left class (set by the app's narrow-state recheck, which follows a late matchMedia event).
+const drawerLeft = (on: boolean) => browser.waitUntil(() => browser.execute(() => document.querySelector("main")!.classList.contains("drawer-left")).then((v) => v === on), { timeoutMsg: `main not ${on ? "" : "un"}drawer-left` });
 const displayed = async (css: string) => (await browser.$(css)).isDisplayed();
 
 describe("Responsive layout", () => {
@@ -108,6 +110,7 @@ describe("Responsive layout", () => {
       await palette("Show note graph");
       await find(".links", "Graph");
       await drawer(true);
+      await drawerLeft(true);
       await width(1200);
       await drawer(false);
       const edge = () => browser.execute(() => { const s = getComputedStyle([...document.querySelectorAll<HTMLElement>(".links")].find((e) => e.offsetParent)!); return [s.borderLeftWidth, s.borderRightWidth]; });
@@ -116,6 +119,7 @@ describe("Responsive layout", () => {
       await browser.execute(() => document.getElementById("mirror-test")?.remove());
       await width(900);
       await drawer(true);
+      await drawerLeft(false);
       await width(1200);
       await drawer(false);
       await edgeIs(["1px", "0px"]);
