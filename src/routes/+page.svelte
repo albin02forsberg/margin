@@ -1680,7 +1680,7 @@
         if (!((cfg.config.babel_languages ?? []) as string[]).some((l) => l.trim().toLowerCase() === lang))
           return flash(`${src.lang ? `${src.lang} blocks` : "Blocks without a language"} don't run: list ${lang || "sh"} under “Run code blocks” in Settings (Space f c).`);
         const args = blockArgs(view.state.doc.toString(), src), dir = args.dir?.trim() ?? "";
-        const key = `${path}\n${lang}\n${dir}\n${run.code}`, code = varsFor(src.lang, run.vars) + valueCode(src.lang, run.code, args.results); // :noweb expanded, so an edited <<ref>> asks again
+        const key = `${path}\n${lang}\n${dir}\n${run.code}`, code = valueCode(src.lang, run.code, args.results, varsFor(src.lang, run.vars)); // :noweb expanded, so an edited <<ref>> asks again
         if (!babelOk.has(key)) {
           const go = await pick({ prompt: `Run ${what} in ${path.replace(/[\\/][^\\/]*$/, "")}${dir ? "/" + dir : ""}? It runs as you, with a 10 s limit:`, body: code || "(empty)", items: [{ label: "Run", value: true }, { label: "Cancel", value: false }] });
           if (go !== true) return view.focus();
