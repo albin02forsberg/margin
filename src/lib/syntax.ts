@@ -34,7 +34,7 @@ const KEYWORDS: [string, string, string][] = [
   ["print_bibliography", "lists the cited entries", "print_bibliography:"],
   ["wordgoal", "word goal for this note", "wordgoal: "],
   ["tblfm", "formulas of the table above", "tblfm: "],
-  ["begin_src", "code block (Ctrl+Enter runs sh)", "begin_src |\n#+end_src"],
+  ["begin_src", "code block (Ctrl+Enter runs it)", "begin_src |\n#+end_src"],
   ["begin_quote", "quote block", "begin_quote\n|\n#+end_quote"],
   ["begin_example", "verbatim block", "begin_example\n|\n#+end_example"],
   ["begin_verse", "verse, line breaks kept", "begin_verse\n|\n#+end_verse"],
@@ -52,7 +52,7 @@ const OPTS: Record<string, Record<string, string>> = {
 };
 const VALUES: Record<string, string[]> = { "clocktable:block": ["today", "yesterday", "thisweek", "lastweek", "thismonth", "lastmonth", "thisyear", "lastyear"], "clocktable:by": ["project", "tag"], "tasks:sort": ["priority", "date", "title"] };
 /** `#+begin_src` languages: the ones `babel.rs` runs, and mermaid diagrams. */
-const LANGS: [string, string][] = [["sh", "runs with Ctrl+Enter (when listed in Run code blocks)"], ["shell", "runs as sh"], ["mermaid", "diagram shown under the block"]];
+const LANGS: [string, string][] = [["sh", "runs with Ctrl+Enter (when listed in Run code blocks)"], ["shell", "runs as sh"], ["bash", "runs with bash"], ["zsh", "runs with zsh"], ["python", "runs with python3"], ["node", "runs with node"], ["ruby", "runs with ruby"], ["perl", "runs with perl"], ["mermaid", "diagram shown under the block"]];
 /** Src header arguments `babel.ts` reads. */
 const HEADERS: [string, string][] = [["tangle", "file to tangle into, yes or no"], ["shebang", "first line of the tangled file, makes it executable"], ["mkdirp", "yes: create missing folders when tangling"], ["var", "x=NAME: a named result or value"], ["exports", "code, results, both or none in exports"]];
 /** Property keys Margin reads (org.rs, links). */

@@ -56,7 +56,7 @@ test("dynamic block options and values", () => {
 });
 
 test("src languages and header arguments babel.ts reads", () => {
-  assert.deepEqual(labels("#+begin_src "), ["sh", "shell", "mermaid"]);
+  assert.deepEqual(labels("#+begin_src "), ["sh", "shell", "bash", "zsh", "python", "node", "ruby", "perl", "mermaid"]);
   assert.equal(pick("#+begin_src sh :ta", "tangle"), "#+begin_src sh :tangle |");
   assert.equal(pick("#+begin_src sh :exp", "exports"), "#+begin_src sh :exports |");
   for (const k of labels("#+begin_src sh :")!) assert.ok(k in headerArgs(`#+begin_src sh :${k} x`), k);
