@@ -344,3 +344,11 @@ test("resultsMode reads :results from #+HEADER and the file property", () => {
   assert.equal(resultsMode(blockArgs(t, a)), "append");
   assert.equal(resultsMode(blockArgs(t, b)), "silent");
 });
+
+test("tangleFiles expands <<refs>> in a large note, first duplicate name wins", () => {
+  const n = 600, parts = Array.from({ length: n }, (_, i) => `#+name: p${i}\n#+begin_src sh\necho ${i}\n#+end_src`);
+  const t = [...parts, "#+name: p0\n#+begin_src sh\necho dup\n#+end_src", `#+begin_src sh :noweb yes :tangle all.sh\n${parts.map((_, i) => `<<p${i}>>`).join("\n")}\n#+end_src`].join("\n");
+  const r = tangleFiles(t, "n.org");
+  assert.ok(Array.isArray(r));
+  assert.equal(r[0].content, Array.from({ length: n }, (_, i) => `echo ${i}`).join("\n") + "\n");
+});

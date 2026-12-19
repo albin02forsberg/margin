@@ -114,15 +114,15 @@ const EXT: Record<string, string> = { python: "py", shell: "sh", "emacs-lisp": "
  *  file after the note (`notes.org` + sh → `notes.sh`). A file's first `:shebang` heads it. `:noweb` references are
  *  expanded; one that can't be is an error and nothing is tangled. */
 export function tangleFiles(text: string, note: string): Tangled[] | { error: string } {
-  const out = new Map<string, Tangled & { parts: string[]; shebang: string }>(), file = fileArgs(text);
-  for (const s of srcBlocks(text)) {
+  const out = new Map<string, Tangled & { parts: string[]; shebang: string }>(), file = fileArgs(text), all = srcBlocks(text), idx = srcIndex(text, all);
+  for (const s of all) {
     const a = blockArgs(text, s, file);
     let p = a.tangle?.trim();
     if (!p || p === "no") continue;
     if (p === "yes" && s.lang.toLowerCase() === "org") continue; // would overwrite the note itself
     if (p === "yes") p = note.replace(/\.org$/i, "") + "." + (EXT[s.lang.toLowerCase()] ?? s.lang.toLowerCase());
     p = p.replace(/\\/g, "/").replace(/^(\.\/)+/, "");
-    const c = expandNoweb(text, s, "tangle", file);
+    const c = expandNoweb(text, s, "tangle", file, [], idx);
     if ("error" in c) return c;
     const f = out.get(p) ?? { path: p, content: "", exec: false, mkdirp: false, blocks: 0, parts: [], shebang: "" };
     f.parts.push(dedent(c.code.split("\n")).join("\n").replace(/\n+$/, ""));
@@ -158,6 +158,13 @@ function nameAbove(text: string, from: number): string {
     e = st - 1;
   }
   return "";
+}
+
+/** Name → first src block under `#+NAME:` (BLOCKS: `srcBlocks(text)`), so `<<ref>>`s needn't rescan the note each. */
+function srcIndex(text: string, blocks = srcBlocks(text)): Map<string, Src> {
+  const m = new Map<string, Src>();
+  for (const s of blocks) { const n = nameAbove(text, s.from); if (n && !m.has(n)) m.set(n, s); }
+  return m;
 }
 
 /** What `:var x=NAME` refers to: the src block under `#+NAME: NAME` with its results' text (null when it has none
@@ -234,16 +241,16 @@ const NOWEB = { run: ["yes", "no-export", "strip-export", "eval"], tangle: ["yes
  *  each `<<name>>` (a plain name, so `cat <<EOF` stays) becomes the code of the block under `#+NAME: name`, expanded
  *  the same way by its own `:noweb`, with the text before `<<` repeated on each of its lines. An unknown name or a
  *  cycle (STACK: the names being expanded) is an error. `<<name()>>` (results) is not supported. */
-export function expandNoweb(text: string, src: Src, mode: "run" | "tangle", file = fileArgs(text), stack: string[] = []): { code: string } | { error: string } {
+export function expandNoweb(text: string, src: Src, mode: "run" | "tangle", file = fileArgs(text), stack: string[] = [], idx?: Map<string, Src>): { code: string } | { error: string } {
   if (!NOWEB[mode].includes(blockArgs(text, src, file).noweb ?? "no")) return { code: src.code };
   const me = nameAbove(text, src.from), st = me ? [...stack, me] : stack, nothing = mode === "run" ? "nothing ran" : "nothing was tangled";
   let error = "";
   const code = src.code.split("\n").map((l) => l.replace(/(?<!<)<<([^\s<>()"'$`]+)>>/g, (ref, name: string, off: number) => {
     if (error) return ref;
     if (st.includes(name)) return (error = `<<${name}>> is a cycle (${[...st, name].join(" → ")}); ${nothing}.`), ref;
-    const n = named(text, name)?.src;
+    const n = (idx ??= srcIndex(text)).get(name);
     if (!n) return (error = `<<${name}>>: no code block named “${name}” in this note; ${nothing}.`), ref;
-    const e = expandNoweb(text, n, mode, file, st);
+    const e = expandNoweb(text, n, mode, file, st, idx);
     if ("error" in e) return (error = e.error), ref;
     return dedent(e.code.replace(/\n+$/, "").split("\n")).join("\n" + l.slice(0, off));
   })).join("\n");
