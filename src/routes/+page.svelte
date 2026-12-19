@@ -14,7 +14,7 @@
   import type { ChangeSet, ChangeSpec, EditorState } from "@codemirror/state";
   import * as ed from "$lib/editor";
   import { linkFor, asUrl, asWebUrl } from "$lib/weblink";
-  import { babelJob, resultsChange, resultsMode, blockArgs, shellVars, tangleFiles } from "$lib/babel";
+  import { babelJob, resultsChange, resultsMode, blockArgs, varsFor, tangleFiles } from "$lib/babel";
   import { svgs } from "$lib/diagram";
   import { accepted, changeLabel, hitKey, type Hit as ReplaceHit } from "$lib/replace";
   import { affectsBibKeywords, bibKeywords, citeText, type BibEntry } from "$lib/cite";
@@ -1678,7 +1678,7 @@
         if (!((cfg.config.babel_languages ?? []) as string[]).some((l) => l.trim().toLowerCase() === lang))
           return flash(`${src.lang ? `${src.lang} blocks` : "Blocks without a language"} don't run: list ${lang || "sh"} under “Run code blocks” in Settings (Space f c).`);
         const dir = blockArgs(view.state.doc.toString(), src).dir?.trim() ?? "";
-        const key = `${path}\n${lang}\n${dir}\n${run.code}`, code = shellVars(run.vars) + run.code; // :noweb expanded, so an edited <<ref>> asks again
+        const key = `${path}\n${lang}\n${dir}\n${run.code}`, code = varsFor(src.lang, run.vars) + run.code; // :noweb expanded, so an edited <<ref>> asks again
         if (!babelOk.has(key)) {
           const go = await pick({ prompt: `Run ${what} in ${path.replace(/[\\/][^\\/]*$/, "")}${dir ? "/" + dir : ""}? It runs as you, with a 10 s limit:`, body: code || "(empty)", items: [{ label: "Run", value: true }, { label: "Cancel", value: false }] });
           if (go !== true) return view.focus();
@@ -1689,7 +1689,7 @@
         const r = await call<{ output: string; exit: number | null }>("babel_run", { note: path, dir, lang: src.lang, code });
         // Edited or switched away while it ran: only write when the cursor still asks for the same run.
         const again = tab?.path === path ? at() : null, now = again && ("need" in again ? again.need : "src" in again ? again : null);
-        if (!now || now.code !== run.code || now.src.lang !== src.lang || now.name !== run.name || shellVars(now.vars) !== shellVars(run.vars))
+        if (!now || now.code !== run.code || now.src.lang !== src.lang || now.name !== run.name || varsFor(src.lang, now.vars) !== varsFor(src.lang, run.vars))
           return flash("The block changed while it ran; result not written.");
         // :results silent / none leave the note alone (a dependency always writes, or :var could never read it).
         const mode = dep ? "replace" : resultsMode(blockArgs(view.state.doc.toString(), now.src));

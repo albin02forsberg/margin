@@ -107,7 +107,7 @@ export function headerArgs(line: string): Record<string, string> {
  *  (a block set `:shebang`), whether missing folders are created (`:mkdirp yes`) and how many blocks went in. */
 export type Tangled = { path: string; content: string; exec: boolean; mkdirp: boolean; blocks: number };
 
-const EXT: Record<string, string> = { python: "py", shell: "sh", "emacs-lisp": "el", elisp: "el", javascript: "js", typescript: "ts", ruby: "rb", rust: "rs" };
+const EXT: Record<string, string> = { python: "py", shell: "sh", "emacs-lisp": "el", elisp: "el", javascript: "js", typescript: "ts", ruby: "rb", rust: "rs", perl: "pl", node: "js", python3: "py" };
 
 /** Org-babel-tangle for one note (NOTE: its file name): the blocks with `:tangle path` grouped by target in order,
  *  common indentation removed and joined by a blank line; `:tangle no` or none skips a block, `:tangle yes` names the
@@ -288,3 +288,14 @@ export function babelJob(text: string, pos: number): Job | { need: Job } | { err
 /** VARS as `sh` assignments to put before a block's code, each value single-quoted (`'` as `'\''`), so `$()`,
  *  backquotes and quotes in a value stay text. */
 export const shellVars = (vars: [string, string][]) => vars.map(([k, v]) => `${k}='${v.replace(/'/g, "'\\''")}'\n`).join("");
+
+/** `shellVars` for LANG: string assignments in that language (values stay strings). Python and node take a JSON
+ *  literal; ruby and perl a single-quoted one (`#{}` / `$x` stay text). Perl's `$k` clashes with `use strict` and
+ *  node's with a `const k` of the block's own. */
+export function varsFor(lang: string, vars: [string, string][]): string {
+  const l = lang.toLowerCase(), sq = (v: string) => `'${v.replace(/[\\']/g, "\\$&")}'`;
+  if (/^(python3?|js|javascript|node)$/.test(l)) return vars.map(([k, v]) => `${k} = ${JSON.stringify(v)}\n`).join("");
+  if (l === "ruby") return vars.map(([k, v]) => `${k} = ${sq(v)}\n`).join("");
+  if (l === "perl") return vars.map(([k, v]) => `$${k} = ${sq(v)};\n`).join("");
+  return shellVars(vars);
+}

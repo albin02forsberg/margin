@@ -9,12 +9,16 @@ use std::time::Duration;
 const MAX: usize = 64 * 1024;
 /// How long a block may run before it and everything it started is killed.
 pub const TIMEOUT: Duration = Duration::from_secs(10);
-/// The interpreter (run as `-c CODE`) for a language name, if it is one we can run.
-fn shell(lang: &str) -> Option<&'static str> {
+/// The interpreter and the flag that takes the code (`-c CODE`, `-e CODE`) for a language name, if it is one we can run.
+fn interp(lang: &str) -> Option<(&'static str, &'static str)> {
     match lang {
-        "sh" | "shell" => Some("sh"),
-        "bash" => Some("bash"),
-        "zsh" => Some("zsh"),
+        "sh" | "shell" => Some(("sh", "-c")),
+        "bash" => Some(("bash", "-c")),
+        "zsh" => Some(("zsh", "-c")),
+        "python" | "python3" => Some(("python3", "-c")),
+        "js" | "javascript" | "node" => Some(("node", "-e")),
+        "ruby" => Some(("ruby", "-e")),
+        "perl" => Some(("perl", "-e")),
         _ => None,
     }
 }
@@ -32,10 +36,10 @@ pub fn run(allowed: &[String], lang: &str, code: &str, cwd: &Path, timeout: Dura
     if !allowed.iter().any(|a| a.trim().eq_ignore_ascii_case(&l)) {
         return Err(format!("{lang} blocks don't run: add {l} to “Run code blocks” (babel_languages) in Settings"));
     }
-    let Some(bin) = shell(&l) else {
-        return Err(format!("only sh, bash and zsh blocks can run, not {lang}"));
+    let Some((bin, flag)) = interp(&l) else {
+        return Err(format!("only sh, bash, zsh, python, node, ruby and perl blocks can run, not {lang}"));
     };
-    sh(bin, code, cwd, timeout)
+    sh(bin, flag, code, cwd, timeout)
 }
 
 /// The folder a block of NOTE (in NOTES) runs in: the note's folder, or `:dir DIR` under it. DIR must be plain
@@ -241,12 +245,12 @@ pub fn apply_exports(text: &str) -> String {
 }
 
 #[cfg(not(unix))]
-fn sh(_: &str, _: &str, _: &Path, _: Duration) -> Result<Out, String> {
+fn sh(_: &str, _: &str, _: &str, _: &Path, _: Duration) -> Result<Out, String> {
     Err("sh not available on this system".into())
 }
 
 #[cfg(unix)]
-fn sh(bin: &str, code: &str, cwd: &Path, timeout: Duration) -> Result<Out, String> {
+fn sh(bin: &str, flag: &str, code: &str, cwd: &Path, timeout: Duration) -> Result<Out, String> {
     use std::io::Read;
     use std::os::unix::process::CommandExt;
     use std::process::{Command, Stdio};
@@ -265,8 +269,8 @@ fn sh(bin: &str, code: &str, cwd: &Path, timeout: Duration) -> Result<Out, Strin
     }
 
     // Its own process group, so a timeout kills `sleep 60 | cat` and `cmd &` too, not just sh.
-    let mut child = Command::new(bin).arg("-c").arg(code).current_dir(cwd).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).process_group(0)
-        .spawn().map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { format!("{bin} not found") } else { format!("can't run {bin}: {e}") })?;
+    let mut child = Command::new(bin).arg(flag).arg(code).current_dir(cwd).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).process_group(0)
+        .spawn().map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { format!("{bin} not found on PATH") } else { format!("can't run {bin}: {e}") })?;
     let (tx, rx) = channel();
     let pipes: [Box<dyn Read + Send>; 2] = [Box::new(child.stdout.take().unwrap()), Box::new(child.stderr.take().unwrap())];
     for (i, mut p) in pipes.into_iter().enumerate() {
@@ -394,13 +398,26 @@ mod tests {
         let tmp = std::env::temp_dir();
         assert!(run(&[], "sh", "echo hi", &tmp, TIMEOUT).unwrap_err().contains("babel_languages"));
         assert!(run(&["python".into()], "sh", "echo hi", &tmp, TIMEOUT).is_err());
-        assert!(run(&["python".into()], "python", "print(1)", &tmp, TIMEOUT).unwrap_err().contains("only sh"));
+        assert!(run(&["lua".into()], "lua", "print(1)", &tmp, TIMEOUT).unwrap_err().contains("only sh"));
         assert_eq!(run(&["SH".into()], "sh", "echo hi", &tmp, TIMEOUT).unwrap().output, "hi\n");
         assert!(run(&["sh".into()], "shell", "echo hi", &tmp, TIMEOUT).is_err(), "each name must be listed");
         assert!(run(&["sh".into()], "bash", "echo hi", &tmp, TIMEOUT).unwrap_err().contains("babel_languages"));
         if std::process::Command::new("bash").arg("-c").arg(":").status().is_ok() {
             let o = run(&["bash".into()], "bash", "[[ a == a* ]] && echo ${BASH_VERSION:+ok}", &tmp, TIMEOUT).unwrap();
             assert_eq!(o.output, "ok\n");
+        }
+    }
+
+    #[test]
+    fn interpreters() {
+        assert_eq!(interp("python3"), Some(("python3", "-c")));
+        assert_eq!(interp("javascript"), Some(("node", "-e")));
+        assert_eq!(interp("lua"), None);
+        let tmp = std::env::temp_dir();
+        for (lang, bin, code) in [("python", "python3", "print(1+1)"), ("node", "node", "console.log(1+1)"), ("ruby", "ruby", "puts 1+1"), ("perl", "perl", "print 1+1, qq(\n)")] {
+            if std::process::Command::new(bin).arg("--version").output().is_ok() {
+                assert_eq!(run(&[lang.into()], lang, code, &tmp, TIMEOUT).unwrap().output, "2\n", "{lang}");
+            }
         }
     }
 

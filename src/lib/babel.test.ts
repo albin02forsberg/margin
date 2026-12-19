@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { srcAt, srcBlocks, resultsChange, diagramKey, headerArgs, tangleFiles, parseVars, named, callAt, babelJob, shellVars, blockArgs, fileArgs, expandNoweb, resultsMode, type Tangled } from "./babel.ts";
+import { srcAt, srcBlocks, resultsChange, diagramKey, headerArgs, tangleFiles, parseVars, named, callAt, babelJob, shellVars, varsFor, blockArgs, fileArgs, expandNoweb, resultsMode, type Tangled } from "./babel.ts";
 import { execFileSync } from "node:child_process";
 
 test("headerArgs reads :key value pairs, quoted values and bare keys", () => {
@@ -155,6 +155,19 @@ test("shellVars quotes values so ', $() and backquotes stay text", { skip: proce
   const v = "it's $(echo pwned) `id` \"q\"\nline 2";
   assert.equal(shellVars([["x", "a'b"]]), "x='a'\\''b'\n");
   assert.equal(execFileSync("sh", ["-c", shellVars([["x", v]]) + 'printf %s "$x"']).toString(), v);
+});
+
+test("varsFor writes string variables in the block's language", () => {
+  const v = "it's #{x} $y \\ \"q\"\nline 2", run = (bin: string, flag: string, lang: string, tail: string) => execFileSync(bin, [flag, varsFor(lang, [["x", v]]) + tail]).toString();
+  assert.equal(varsFor("SH", [["x", "a"]]), shellVars([["x", "a"]]));
+  assert.equal(varsFor("python", [["x", "a\"b"]]), 'x = "a\\"b"\n');
+  assert.equal(varsFor("ruby", [["x", "a'b\\"]]), "x = 'a\\'b\\\\'\n");
+  assert.equal(varsFor("perl", [["x", "$y"]]), "$x = '$y';\n");
+  const has = (b: string) => { try { execFileSync(b, ["--version"], { stdio: "ignore" }); return true; } catch { return false; } };
+  if (has("python3")) assert.equal(run("python3", "-c", "python", "import sys; sys.stdout.write(x)"), v);
+  if (has("node")) assert.equal(run("node", "-e", "node", "process.stdout.write(x)"), v);
+  if (has("ruby")) assert.equal(run("ruby", "-e", "ruby", "print x"), v);
+  if (has("perl")) assert.equal(run("perl", "-e", "perl", "print $x"), v);
 });
 
 const nb = [
