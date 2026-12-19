@@ -384,6 +384,8 @@ describe("Features", () => {
       await browser.keys("c");
       await answer("Capture with template", "Diary");
       await find(".status .file", "diary.org");
+      await noPicker();
+      await browser.waitUntil(() => browser.execute(() => !!document.activeElement?.closest(".cm-content")), { timeoutMsg: "editor not focused after capture" });
     }
     const n = new Date(), en = (o: Intl.DateTimeFormatOptions) => n.toLocaleString("en-US", o), day = isoDay(n);
     const tree = `* ${n.getFullYear()}\n** ${day.slice(0, 7)} ${en({ month: "long" })}\n*** ${day} ${en({ weekday: "long" })}\n**** Entry\n**** Entry\n`;
