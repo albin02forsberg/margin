@@ -190,6 +190,25 @@ test("valueCode wraps python and node blocks so return gives the result, unless 
   }
 });
 
+test("varsFor writes numbers and table results as numbers and lists, as org does (sh keeps strings)", () => {
+  const tbl = "| name | n |\n|------+---|\n| it's \"q\" | 3 |\n| x | -1.5 |\n| 007 | |";
+  const vars: [string, string, string][] = [["k", "3", "num"], ["s", "3", "str"], ["r", "42", "ref"], ["t", tbl, "ref"], ["w", "| a |", "str"]];
+  assert.equal(varsFor("python", vars), 'k = 3\ns = "3"\nr = 42\nt = [["name", "n"], ["it\'s \\"q\\"", 3], ["x", -1.5], ["007", ""]]\nw = "| a |"\n');
+  assert.equal(varsFor("ruby", vars.slice(0, 4)), "k = 3\ns = '3'\nr = 42\nt = [['name', 'n'], ['it\\'s \"q\"', 3], ['x', -1.5], ['007', '']]\n");
+  assert.equal(varsFor("perl", [["k", "3", "num"], ["t", "| a | 1 |", "ref"]]), "$k = 3;\n$t = [['a', 1]];\n");
+  assert.equal(varsFor("sh", vars.slice(0, 2)), "k='3'\ns='3'\n");
+  const t = `#+NAME: tbl\n| a | 1 |\n| b | 2 |\n\n#+begin_src python :var k=3 q="3" z=007 rows=tbl\necho\n#+end_src`;
+  const j = babelJob(t, t.indexOf("echo"));
+  assert.ok(j && "src" in j);
+  assert.deepEqual(j.vars, [["k", "3", "num"], ["q", "3", "str"], ["z", "007", "str"], ["rows", "| a | 1 |\n| b | 2 |", "ref"]]);
+  const has = (b: string) => { try { execFileSync(b, ["--version"], { stdio: "ignore" }); return true; } catch { return false; } };
+  const run = (bin: string, flag: string, lang: string, tail: string) => execFileSync(bin, [flag, varsFor(lang, vars) + tail]).toString();
+  if (has("python3")) assert.equal(run("python3", "-c", "python", "print(k * 2, s * 2, r + 1, t[2][1] * 2, t[1][0], sum(len(x) for x in t))"), "6 33 43 -3.0 it's \"q\" 8\n");
+  if (has("node")) assert.equal(run("node", "-e", "node", "console.log(k + 1, s + 1, r + 1, t[1][1] + 1, t[1][0])"), "4 31 43 4 it's \"q\"\n");
+  if (has("ruby")) assert.equal(run("ruby", "-e", "ruby", "puts [k * 2, s * 2, r + 1, t[1][1] + 1, t[1][0]].join(' ')"), "6 33 43 4 it's \"q\"\n");
+  if (has("perl")) assert.equal(run("perl", "-e", "perl", "print join(' ', $k * 2, $s x 2, $r + 1, $t->[1][1] + 1, $t->[1][0], scalar @$t), qq(\\n)"), "6 33 43 4 it's \"q\" 4\n");
+});
+
 const nb = [
   "#+NAME: totals",
   "#+begin_src sh",
@@ -242,12 +261,12 @@ test("babelJob resolves :var from results, runs a missing dependency first and a
   const at = (s: string) => nb.indexOf(s);
   const fresh = babelJob(nb, at('echo "$n"'));
   assert.ok(fresh && "src" in fresh);
-  assert.deepEqual([fresh.vars, fresh.name, fresh.at], [[["n", "42"]], "fresh", fresh.src]);
+  assert.deepEqual([fresh.vars, fresh.name, fresh.at], [[["n", "42", "ref"]], "fresh", fresh.src]);
   // greet needs fresh's results: fresh runs first, with its own vars resolved.
   assert.deepEqual(babelJob(nb, at('echo "hi')), { need: fresh });
   const call = babelJob(nb, at("#+CALL: greet"));
   assert.ok(call && "src" in call);
-  assert.deepEqual([call.vars, call.name, call.src.code, call.at.end], [[["who", "you"], ["n", "3"]], "", 'echo "hi $who"', at("\n#+CALL: nope")]);
+  assert.deepEqual([call.vars, call.name, call.src.code, call.at.end], [[["who", "you", "str"], ["n", "3", "num"]], "", 'echo "hi $who"', at("\n#+CALL: nope")]);
   assert.deepEqual(babelJob(nb, at("#+CALL: nope")), { error: "No code block named “nope” in this note." });
   assert.equal(babelJob(nb, at("| a")), null);
 });
@@ -305,7 +324,7 @@ test("babelJob reads :var from #+PROPERTY: and #+HEADER:, the begin line winning
   const t = "#+PROPERTY: header-args :var a=1 b=2\n#+HEADER: :var b=3\n#+begin_src sh :var c=4 a=5\necho\n#+end_src";
   const j = babelJob(t, t.indexOf("echo"));
   assert.ok(j && "src" in j);
-  assert.deepEqual(new Map(j.vars), new Map([["a", "5"], ["b", "3"], ["c", "4"]]));
+  assert.deepEqual(new Map(j.vars.map(([k, v]) => [k, v])), new Map([["a", "5"], ["b", "3"], ["c", "4"]]));
 });
 
 test("expandNoweb inserts named blocks with the line's prefix, nested, and leaves :noweb no and heredocs alone", () => {
