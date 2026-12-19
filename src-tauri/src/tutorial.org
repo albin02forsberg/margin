@@ -30,6 +30,8 @@ saves on its own).
 - [ ] =Tab= on a heading folds it; =Alt+Enter= adds a heading or list item.
 - [ ] Type =|Name|Qty|=, press =Tab=: tables align themselves.
 - [ ] =<s= then =Tab= starts a code block.
+- [ ] =]]= / =[[= jump between headings; =dah= deletes a heading with its
+  subtree, =u= brings it back.
 
 | Item   | Qty |
 |--------+-----|

@@ -21,6 +21,7 @@ import { runVimInit, type Ctx } from "./vimInit";
 import { EMPH, toggleEmphasis } from "./emphasis";
 import { FN, addFootnote, footnoteTarget } from "./footnote";
 import { cryptUnlocked, headingAt, level, narrowField, subtreeEnd } from "./narrow";
+import { headingObject, headingStep, parentHeading, srcObject } from "./orgvim";
 import { startupFolds, startupMode } from "./startup";
 import { foldsToStore, headingKeys, keyLines } from "./folds";
 import { reparents } from "./checklistfit";
@@ -248,6 +249,25 @@ for (const [keys, d] of [["g;", -1], ["g,", 1]] as const) {
     v.dispatch({ selection: { anchor: r.pos }, effects: r.effect, scrollIntoView: true });
   });
   Vim.mapCommand(keys, "action", `change${d}`, {}, { context: "normal" });
+}
+// Org motions (#1553): `]]` / `[[` next / previous heading, `g{` parent heading; with counts, in every mode.
+type VPos = { line: number; ch: number };
+const at = (line: number | null): VPos | null => (line ? { line: line - 1, ch: 0 } : null);
+Vim.defineMotion("orgHeadingNext", (cm: any, h: VPos, a: { repeat?: number }) => at(headingStep(cm.cm6.state, h.line + 1, 1, a.repeat)));
+Vim.defineMotion("orgHeadingPrev", (cm: any, h: VPos, a: { repeat?: number }) => at(headingStep(cm.cm6.state, h.line + 1, -1, a.repeat)));
+Vim.defineMotion("orgHeadingUp", (cm: any, h: VPos, a: { repeat?: number }) => at(parentHeading(cm.cm6.state, h.line + 1, a.repeat)));
+for (const [k, m] of [["]]", "orgHeadingNext"], ["[[", "orgHeadingPrev"], ["g{", "orgHeadingUp"]])
+  Vim.mapCommand(k, "motion", m, { toJumplist: true }, {});
+// Text objects `ah` / `ih` (heading with subtree / its body) and `aS` / `iS` (src block with / without fences), linewise
+// like vim's `ip`: a motion returning [anchor, head], mapped after an operator and in visual mode only.
+for (const [k, obj] of [["ah", headingObject], ["ih", headingObject], ["aS", srcObject], ["iS", srcObject]] as const) {
+  Vim.defineMotion(`org_${k}`, (cm: any, h: VPos, _a: unknown, vim: any) => {
+    const r = obj(cm.cm6.state, h.line + 1, k[0] === "i");
+    if (!r) return null;
+    if (vim.visualMode) vim.visualLine = true;
+    return [{ line: r.from - 1, ch: 0 }, { line: r.to - 1, ch: 0 }];
+  });
+  for (const context of ["operatorPending", "visual"]) Vim.mapCommand(k, "motion", `org_${k}`, { linewise: true }, { context });
 }
 
 type OrgConf = { todo: string[]; done: string[]; path?: string; tagColors?: Record<string, string> };

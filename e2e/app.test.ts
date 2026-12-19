@@ -13,6 +13,7 @@ before(async () => {
     files: ({ notes, data }) => {
       writeFileSync(join(notes, "scratch.org"), "#+title: Scratch\n\nFirst line.\n");
       writeFileSync(join(notes, "tasks.org"), `* TODO Fixture task\nSCHEDULED: ${today}\n`);
+      writeFileSync(join(notes, "outline.org"), "#+title: Outline\n* Alpha head\nalpha body\n** Beta child\nbeta body\n* Gamma head\ngamma body\n");
       writeFileSync(join(data, "work", "projects.toml"), `[Acme]\nexport_code = "ACME"\n`);
     },
   });
@@ -126,6 +127,27 @@ describe("Margin", () => {
     await browser.waitUntil(async () => !(await browser.$(".tabs").getText()).includes("tasks"), { timeoutMsg: ":bd # didn't close tasks" });
     await ex(":bd scr"); // a substring alone never closes a tab
     await find(".msg", "No exact match");
+    await find(".status .file", "scratch.org");
+  });
+
+  it("]] / g{ move between headings, dah deletes a subtree and u restores it (#1553)", async () => {
+    const ex = async (s: string) => { await type(s); await browser.keys(Key.Enter); };
+    const doc = async () => (await texts(".cm-line")).join("\n");
+    await ex(":e outline");
+    await find(".status .file", "outline.org");
+    await type("gg]]");
+    await find(".cm-activeLine", "Alpha head");
+    await type("]]");
+    await find(".cm-activeLine", "Beta child");
+    await type("g{");
+    await find(".cm-activeLine", "Alpha head");
+    await type("dah");
+    await browser.waitUntil(async () => !(await doc()).includes("beta body"), { timeoutMsg: "dah didn't delete the subtree" });
+    const left = await doc();
+    assert.ok(!left.includes("Alpha head") && left.includes("Gamma head\ngamma body"), left);
+    await type("u");
+    await browser.waitUntil(async () => /Alpha head\nalpha body\n.*Beta child\nbeta body\n.*Gamma head/.test(await doc()), { timeoutMsg: "u didn't restore it" });
+    await ex(":bd");
     await find(".status .file", "scratch.org");
   });
 
