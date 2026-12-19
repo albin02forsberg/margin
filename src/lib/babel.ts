@@ -245,16 +245,27 @@ export function expandNoweb(text: string, src: Src, mode: "run" | "tangle", file
   if (!NOWEB[mode].includes(blockArgs(text, src, file).noweb ?? "no")) return { code: src.code };
   const me = nameAbove(text, src.from), st = me ? [...stack, me] : stack, nothing = mode === "run" ? "nothing ran" : "nothing was tangled";
   let error = "";
-  const code = src.code.split("\n").map((l) => l.replace(/(?<!<)<<([^\s<>()"'$`]+)>>/g, (ref, name: string, off: number) => {
+  const code = src.code.split("\n").map((l) => { let last = 0, pre = ""; return l.replace(/(?<!<)<<([^\s<>()"'$`]+)>>/g, (ref, name: string, off: number) => {
     if (error) return ref;
     if (st.includes(name)) return (error = `<<${name}>> is a cycle (${[...st, name].join(" → ")}); ${nothing}.`), ref;
     const n = (idx ??= srcIndex(text)).get(name);
     if (!n) return (error = `<<${name}>>: no code block named “${name}” in this note; ${nothing}.`), ref;
     const e = expandNoweb(text, n, mode, file, st, idx);
     if ("error" in e) return (error = e.error), ref;
-    return dedent(e.code.replace(/\n+$/, "").split("\n")).join("\n" + l.slice(0, off));
-  })).join("\n");
+    // The repeat prefix is the text before the ref as it reads in the output: earlier refs on the line count as their last line.
+    const lines = dedent(e.code.replace(/\n+$/, "").split("\n")), pf = pre + l.slice(last, off);
+    last = off + ref.length, pre = pf + lines[lines.length - 1];
+    return lines.join("\n" + pf);
+  }); }).join("\n");
   return error ? { error } : { code };
+}
+
+/** The status line after a `:results silent` / `none` run (MODE), or "" for none to say: a failed run (EXIT: null =
+ *  stopped) still warns, silent shows the first output line. */
+export function resultsStatus(mode: "silent" | "none", exit: number | null, output: string): string {
+  if (exit !== 0) return `⚠ The block ${exit == null ? "was stopped" : `exited with ${exit}`}.`;
+  const first = mode === "silent" ? output.split("\n").find((l) => l.trim()) : "";
+  return mode === "none" ? "" : first ? `Ran the block: ${first}` : "Ran the block.";
 }
 
 /** A resolved `:var`: name, value and what it was: a `"quoted"` string, a number or a named result (`ref`). */
