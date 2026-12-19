@@ -4600,6 +4600,8 @@
       act(async () => openPaths(await call("take_open_paths")));
       if (cfg.config_error) flash(`⚠ config.toml couldn't be loaded (${cfg.config_error}); Margin keeps running on the last good settings (defaults if it never loaded). The file is untouched.`);
       if (!import.meta.env.DEV) checkUpdate(true).catch(() => {}); // offline or no release yet: stay quiet
+      await unlisten.catch(() => {}); // an external write before the listener and config were ready fired no usable event: catch up once (#1556)
+      syncFromDisk();
     });
     const timer = setInterval(() => (act(refreshTc), act(autoFeeds), act(autoRecurring)), 60_000);
     const blur = () => (saveSession(), act(saveAll));
