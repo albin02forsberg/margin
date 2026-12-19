@@ -14,7 +14,7 @@
   import type { ChangeSet, ChangeSpec, EditorState } from "@codemirror/state";
   import * as ed from "$lib/editor";
   import { linkFor, asUrl, asWebUrl } from "$lib/weblink";
-  import { babelJob, resultsChange, resultsMode, blockArgs, varsFor, tangleFiles } from "$lib/babel";
+  import { babelJob, resultsChange, resultsMode, blockArgs, varsFor, valueCode, tangleFiles } from "$lib/babel";
   import { svgs } from "$lib/diagram";
   import { accepted, changeLabel, hitKey, type Hit as ReplaceHit } from "$lib/replace";
   import { affectsBibKeywords, bibKeywords, citeText, type BibEntry } from "$lib/cite";
@@ -1679,8 +1679,8 @@
         if (lang === "mermaid") return flash("Mermaid blocks don't run: the diagram shows under the block.");
         if (!((cfg.config.babel_languages ?? []) as string[]).some((l) => l.trim().toLowerCase() === lang))
           return flash(`${src.lang ? `${src.lang} blocks` : "Blocks without a language"} don't run: list ${lang || "sh"} under “Run code blocks” in Settings (Space f c).`);
-        const dir = blockArgs(view.state.doc.toString(), src).dir?.trim() ?? "";
-        const key = `${path}\n${lang}\n${dir}\n${run.code}`, code = varsFor(src.lang, run.vars) + run.code; // :noweb expanded, so an edited <<ref>> asks again
+        const args = blockArgs(view.state.doc.toString(), src), dir = args.dir?.trim() ?? "";
+        const key = `${path}\n${lang}\n${dir}\n${run.code}`, code = varsFor(src.lang, run.vars) + valueCode(src.lang, run.code, args.results); // :noweb expanded, so an edited <<ref>> asks again
         if (!babelOk.has(key)) {
           const go = await pick({ prompt: `Run ${what} in ${path.replace(/[\\/][^\\/]*$/, "")}${dir ? "/" + dir : ""}? It runs as you, with a 10 s limit:`, body: code || "(empty)", items: [{ label: "Run", value: true }, { label: "Cancel", value: false }] });
           if (go !== true) return view.focus();
