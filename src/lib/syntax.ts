@@ -52,9 +52,11 @@ const OPTS: Record<string, Record<string, string>> = {
 };
 const VALUES: Record<string, string[]> = { "clocktable:block": ["today", "yesterday", "thisweek", "lastweek", "thismonth", "lastmonth", "thisyear", "lastyear"], "clocktable:by": ["project", "tag"], "tasks:sort": ["priority", "date", "title"] };
 /** `#+begin_src` languages: the ones `babel.rs` runs, and mermaid diagrams. */
-const LANGS: [string, string][] = [["sh", "runs with Ctrl+Enter (when listed in Run code blocks)"], ["shell", "runs as sh"], ["bash", "runs with bash"], ["zsh", "runs with zsh"], ["python", "runs with python3"], ["node", "runs with node"], ["ruby", "runs with ruby"], ["perl", "runs with perl"], ["mermaid", "diagram shown under the block"]];
+const LANGS: [string, string][] = [["sh", "runs with Ctrl+Enter (when listed in Run code blocks)"], ["shell", "runs as sh"], ["bash", "runs with bash"], ["zsh", "runs with zsh"], ["python", "runs with python3"], ["python3", "runs with python3"], ["node", "runs with node"], ["js", "runs with node"], ["javascript", "runs with node"], ["ruby", "runs with ruby"], ["perl", "runs with perl"], ["mermaid", "diagram shown under the block"]];
 /** Src header arguments `babel.ts` reads. */
-const HEADERS: [string, string][] = [["tangle", "file to tangle into, yes or no"], ["shebang", "first line of the tangled file, makes it executable"], ["mkdirp", "yes: create missing folders when tangling"], ["var", "x=NAME: a named result or value"], ["exports", "code, results, both or none in exports"]];
+const HEADERS: [string, string][] = [["tangle", "file to tangle into, yes or no"], ["shebang", "first line of the tangled file, makes it executable"], ["mkdirp", "yes: create missing folders when tangling"], ["var", "x=NAME: a named result or value"], ["exports", "code, results, both or none in exports"], ["results", "silent, none or append"], ["noweb", "yes: expand <<name>> references"], ["dir", "directory the block runs in"]];
+/** Fixed values of the src header arguments above. */
+const SRC_VALUES: Record<string, string[]> = { results: ["silent", "none", "append"], noweb: ["yes", "no", "tangle", "eval", "no-export", "strip-export"] };
 /** Property keys Margin reads (org.rs, links). */
 const PROPS: [string, string][] = [
   ["ID", "unique id for [[id:…]] links"], ["CUSTOM_ID", "anchor for [[#…]] links"], ["CATEGORY", "agenda category"], ["EFFORT", "estimate, 1:30"],
@@ -92,6 +94,7 @@ export function syntaxAt(before: string, ctx: LineCtx): { query: string; options
     return { query: m[3], options: Object.entries(OPTS[m[1].toLowerCase()]).filter(([k]) => !used.includes(`:${k} `)).map(([k, d]) => opt(k, d, `${k} `)) };
   }
   if ((m = /^\s*#\+begin_src[ \t]+([\w-]*)$/i.exec(before))) return { query: m[1], options: LANGS.map(([k, d]) => opt(k, d)) };
+  if ((m = /^\s*#\+begin_src[ \t]+\S+.*[ \t]:(results|noweb)[ \t]+([\w-]*)$/i.exec(before))) return { query: m[2], options: SRC_VALUES[m[1].toLowerCase()].map((x) => opt(x, "")) };
   if ((m = /^\s*#\+begin_src[ \t]+\S+.*[ \t]:(\w*)$/i.exec(before))) return { query: m[1], options: HEADERS.map(([k, d]) => opt(k, d, `${k} `)) };
   return null;
 }
