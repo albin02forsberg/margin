@@ -192,21 +192,27 @@ fn result_end(ls: &[&str], mut j: usize) -> usize {
 
 /// TEXT as org export sees it with `:exports` (#1532): `code` drops a src block's `#+RESULTS:`, `results` drops the
 /// block (with its `#+NAME:`/`#+HEADER:` lines) and keeps its results, `none` drops both, `both` keeps both. Read
-/// from `#+PROPERTY: header-args[:LANG]`, then the `#+HEADER:` lines above the block, then the begin line (last wins).
+/// from `#+PROPERTY: header-args[:LANG][+]`, then the `#+HEADER:` lines above the block, then the begin line (last wins).
 /// No `:exports` (or an unknown value) keeps both, as Margin always exported; mermaid diagrams are left alone.
 pub fn apply_exports(text: &str) -> String {
     use regex::Regex;
     use std::collections::HashMap;
     use std::sync::LazyLock;
-    static PROP: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?im)^[ \t]*#\+property:[ \t]+header-args(?::([^\s+]+))?(?:[ \t]+(.*))?$").unwrap());
+    static PROP: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?im)^[ \t]*#\+property:[ \t]+header-args(?::([^\s+]+))?(\+)?(?:[ \t]+(.*))?$").unwrap());
     static AFFIL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^\s*#\+(name|header|caption|attr_[\w-]+|plot)\s*:").unwrap());
     static HEADER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^\s*#\+header:(.*)").unwrap());
     static RESULTS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^\s*#\+results(\[[^\]]*\])?:").unwrap());
     if !text.to_lowercase().contains(":exports") {
         return text.to_string();
     }
-    // Per language ("" for all), the last property line's `:exports`, as `fileArgs` in babel.ts.
-    let file: HashMap<String, Option<String>> = PROP.captures_iter(text).map(|c| (c.get(1).map_or("", |m| m.as_str()).to_lowercase(), c.get(2).and_then(|m| exports_arg(m.as_str())))).collect();
+    // Per language ("" for all), the property lines' `:exports`, as `fileArgs` in babel.ts: `header-args+` appends.
+    let mut raw: HashMap<String, String> = HashMap::new();
+    for c in PROP.captures_iter(text) {
+        let (k, v) = (c.get(1).map_or("", |m| m.as_str()).to_lowercase(), c.get(3).map_or("", |m| m.as_str()));
+        let r = raw.entry(k).or_default();
+        *r = if c.get(2).is_some() { format!("{r} {v}") } else { v.to_string() };
+    }
+    let file: HashMap<String, Option<String>> = raw.into_iter().map(|(k, v)| (k, exports_arg(&v))).collect();
     let ls: Vec<&str> = text.split_inclusive('\n').collect();
     let low = |k: usize| ls[k].trim().to_lowercase();
     let mut keep = vec![true; ls.len()];
@@ -370,6 +376,16 @@ mod exports_tests {
         let h = "#+HEADER: :exports code\n";
         assert_eq!(apply_exports(&format!("{p}{h}{}", BLOCK.replace("{}", ""))), format!("{p}{h}#+NAME: n\n#+begin_src sh\necho hi\n#+end_src\n\n\nafter\n"), "#+HEADER: beats the property");
         assert_eq!(apply_exports(&format!("{h}{}", BLOCK.replace("{}", " :exports both"))), format!("{h}{}", BLOCK.replace("{}", " :exports both")), "the begin line beats #+HEADER:");
+    }
+
+    #[test]
+    fn appending_property() {
+        let p = "#+PROPERTY: header-args :results silent\n#+PROPERTY: header-args+ :exports none\n";
+        assert_eq!(apply_exports(&format!("{p}{}", BLOCK.replace("{}", ""))), format!("{p}\n\nafter\n"));
+        let p = "#+PROPERTY: header-args :exports none\n#+PROPERTY: header-args:sh+ :dir x\n#+PROPERTY: header-args+ :tangle no\n";
+        assert_eq!(apply_exports(&format!("{p}{}", BLOCK.replace("{}", ""))), format!("{p}\n\nafter\n"), "an append keeps the earlier :exports");
+        let p = "#+PROPERTY: header-args+ :exports none\n#+PROPERTY: header-args :dir x\n";
+        assert_eq!(apply_exports(&format!("{p}{}", BLOCK.replace("{}", ""))), format!("{p}{}", BLOCK.replace("{}", "")), "a plain line resets");
     }
 
     #[test]
