@@ -70,7 +70,7 @@ test("append to a drawer, table or empty result keeps order in one #+RESULTS:", 
 });
 
 test(":cache yes writes #+RESULTS[hash]:, resultsAt reads it back, append keeps the name and takes the new hash", () => {
-  const ch = (t: string, o: string, name = "", append = false, hash = "") => ((c) => t.slice(0, c.from) + c.insert + t.slice(c.to))(resultsChange(t, srcAt(t, 5)!, o, name, append, hash));
+  const ch = (t: string, o: string, name = "", append = false, hash = "") => ((c) => t.slice(0, c.from) + c.insert + t.slice(c.to))(resultsChange(t, srcAt(t, 5)!, o, name, append, undefined, hash));
   const src = "#+begin_src sh\nx\n#+end_src", s = srcAt(src, 5)!;
   const a = ch(src, "1", "n", false, "ab12");
   assert.equal(a, src + "\n\n#+RESULTS[ab12]: n\n: 1");
@@ -83,6 +83,7 @@ test(":cache yes writes #+RESULTS[hash]:, resultsAt reads it back, append keeps 
   assert.equal(ch(src + "\n#+RESULTS:\n| 1 |\nafter", "2", "", true, "ee"), src + "\n#+RESULTS[ee]:\n: | 1 |\n: 2\nafter");
   // :var reads a hashed result like any other; a block with one needs no run first
   const nb = "#+NAME: foo\n#+begin_src sh :cache yes\necho 1\n#+end_src\n\n#+RESULTS[ab]: foo\n: 1\n\n#+begin_src sh :var x=foo\necho $x\n#+end_src";
+  assert.equal(resultsChange(src, s, "1", "", false, "quote", "ab").insert, "\n\n#+RESULTS[ab]:\n#+begin_quote\n1\n#+end_quote", ":cache and :wrap together");
   assert.deepEqual(named(nb, "foo")?.result, "1");
   assert.deepEqual((babelJob(nb, nb.indexOf("echo $x")) as { vars: unknown }).vars, [["x", "1", "ref"]]);
 });
