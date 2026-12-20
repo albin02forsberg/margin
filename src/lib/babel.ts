@@ -114,15 +114,15 @@ const EXT: Record<string, string> = { python: "py", shell: "sh", "emacs-lisp": "
  *  file after the note (`notes.org` + sh → `notes.sh`). A file's first `:shebang` heads it. `:noweb` references are
  *  expanded; one that can't be is an error and nothing is tangled. */
 export function tangleFiles(text: string, note: string): Tangled[] | { error: string } {
-  const out = new Map<string, Tangled & { parts: string[]; shebang: string }>(), file = fileArgs(text), all = srcBlocks(text), idx = srcIndex(text, all);
+  const out = new Map<string, Tangled & { parts: string[]; shebang: string }>(), na = noteArgs(text), all = srcBlocks(text), idx = srcIndex(text, all);
   for (const s of all) {
-    const a = blockArgs(text, s, file);
+    const a = blockArgs(text, s, na);
     let p = a.tangle?.trim();
     if (!p || p === "no") continue;
     if (p === "yes" && s.lang.toLowerCase() === "org") continue; // would overwrite the note itself
     if (p === "yes") p = note.replace(/\.org$/i, "") + "." + (EXT[s.lang.toLowerCase()] ?? s.lang.toLowerCase());
     p = p.replace(/\\/g, "/").replace(/^(\.\/)+/, "");
-    const c = expandNoweb(text, s, "tangle", file, [], idx);
+    const c = expandNoweb(text, s, "tangle", na, [], idx);
     if ("error" in c) return c;
     const f = out.get(p) ?? { path: p, content: "", exec: false, mkdirp: false, blocks: 0, parts: [], shebang: "" };
     f.parts.push(dedent(c.code.split("\n")).join("\n").replace(/\n+$/, ""));
@@ -199,20 +199,28 @@ export type Job = { src: Src; code: string; vars: Var[]; at: Pick<Src, "indent" 
 const mergeArgs = (a: Record<string, string>, b: Record<string, string>) =>
   ({ ...a, ...b, ...(a.var && b.var ? { var: a.var + " " + b.var } : {}) });
 
-/** The note's `#+PROPERTY: header-args …` lines by language ("" for all languages): a plain line replaces the earlier
- *  ones for its key, org's appending `header-args+` / `header-args:LANG+` adds to them (later keys win, `:var`s join). */
-export function fileArgs(text: string): Record<string, Record<string, string>> {
-  const raw = new Map<string, string>();
-  const ls = text.split("\n"), open = new Set<string>(); // OPEN: block names with no end after the lines scanned so far
+/** Indices of LS outside closed `#+begin_…` / `#+end_…` blocks, whose lines are text, not keywords or headings
+ *  (an unclosed one is a paragraph). */
+function* bare(ls: string[]) {
+  const open = new Set<string>(); // block names with no end after the lines scanned so far
   for (let i = 0; i < ls.length; i++) {
     const b = /^[ \t]*#\+begin_(\w+)/i.exec(ls[i]), nm = b?.[1].toLowerCase() ?? "";
-    if (b && !open.has(nm)) { // a closed block's lines are text, not keywords (an unclosed one is a paragraph)
+    if (b && !open.has(nm)) {
       const end = new RegExp(`^[ \\t]*#\\+end_${b[1]}\\b`, "i");
       let j = i + 1;
       while (j < ls.length && !end.test(ls[j])) j++;
       if (j < ls.length) { i = j; continue; }
       open.add(nm); // no end after i means none after any later line either
     }
+    yield i;
+  }
+}
+
+/** The note's `#+PROPERTY: header-args …` lines by language ("" for all languages): a plain line replaces the earlier
+ *  ones for its key, org's appending `header-args+` / `header-args:LANG+` adds to them (later keys win, `:var`s join). */
+export function fileArgs(text: string): Record<string, Record<string, string>> {
+  const raw = new Map<string, string>(), ls = text.split("\n");
+  for (const i of bare(ls)) {
     const m = /^[ \t]*#\+property:[ \t]+header-args(?::([^\s+]+))?(\+)?(?!\S)(.*)/i.exec(ls[i]);
     if (!m) continue;
     const k = (m[1] ?? "").toLowerCase();
@@ -221,11 +229,44 @@ export function fileArgs(text: string): Record<string, Record<string, string>> {
   return Object.fromEntries([...raw].map(([k, v]) => [k, headerArgs(v)]));
 }
 
+/** A heading: its line's offset, level, the index of its parent in the same list (-1: none) and its drawer's
+ *  `:header-args:` / `:header-args:LANG:` by language ("" for all). */
+type Head = { from: number; level: number; up: number; args: Record<string, Record<string, string>> };
+const HEAD = /^(\*+)(?:\s|$)/;
+
+/** Every heading in TEXT in order (not those inside blocks), with the header args of its `:PROPERTIES:` drawer, which
+ *  comes right under the heading or after its `SCHEDULED:` / `DEADLINE:` / `CLOSED:` line and needs its `:END:` before
+ *  the next heading. */
+export function headingArgs(text: string): Head[] {
+  const ls = lines(text), ts = ls.map((l) => l.text), out: Head[] = [];
+  for (const i of bare(ts)) {
+    const level = HEAD.exec(ts[i])?.[1].length;
+    if (!level) continue;
+    let up = out.length - 1;
+    while (up >= 0 && out[up].level >= level) up = out[up].up;
+    const args: Record<string, Record<string, string>> = {}, raw = new Map<string, string>();
+    let j = i + 1 + +/^\s*(SCHEDULED|DEADLINE|CLOSED):/.test(ts[i + 1] ?? "");
+    if (/^\s*:PROPERTIES:\s*$/i.test(ts[j] ?? ""))
+      for (j++; j < ts.length && !/^\s*:END:\s*$/i.test(ts[j]) && !HEAD.test(ts[j]); j++) {
+        const m = /^\s*:header-args(?::([^\s:+]+))?:(?!\S)(.*)/i.exec(ts[j]);
+        if (m) raw.set((m[1] ?? "").toLowerCase(), m[2]);
+      }
+    if (/^\s*:END:\s*$/i.test(ts[j] ?? "")) for (const [k, v] of raw) args[k] = headerArgs(v);
+    out.push({ from: ls[i].from, level, up, args });
+  }
+  return out;
+}
+
+/** What `blockArgs` reads besides the block's own lines: `fileArgs` and `headingArgs`, built once per note. */
+export type NoteArgs = { file: Record<string, Record<string, string>>; heads: Head[] };
+export const noteArgs = (text: string): NoteArgs => ({ file: fileArgs(text), heads: headingArgs(text) });
+
 /** SRC's header arguments as org merges them, lowest precedence first: the note's `#+PROPERTY: header-args`, then
- *  `header-args:LANG`, then the `#+HEADER:` lines right above the block (further up = lower), then the `#+begin_src`
- *  line; `:var`s add up. FILE: `fileArgs(text)`, passed in when reading many blocks. */
-export function blockArgs(text: string, src: Src, file = fileArgs(text)): Record<string, string> {
-  const hs: string[] = [];
+ *  `header-args:LANG`, then the `:header-args:` and `:header-args:LANG:` properties of the headings it is under
+ *  (outermost first), then the `#+HEADER:` lines right above the block (further up = lower), then the `#+begin_src`
+ *  line; `:var`s add up. NOTE: `noteArgs(text)`, passed in when reading many blocks. */
+export function blockArgs(text: string, src: Src, note = noteArgs(text)): Record<string, string> {
+  const hs: string[] = [], lang = src.lang.toLowerCase(), { file, heads } = note;
   for (let e = src.from - 1; e > 0; ) { // E: the "\n" ending the line above; the same walk as nameAbove
     const st = text.lastIndexOf("\n", e - 1) + 1, l = text.slice(st, e);
     if (!AFFIL.test(l)) break;
@@ -233,11 +274,15 @@ export function blockArgs(text: string, src: Src, file = fileArgs(text)): Record
     if (m) hs.unshift(m[1]);
     e = st - 1;
   }
-  return [file[""] ?? {}, file[src.lang.toLowerCase()] ?? {}, ...hs.map(headerArgs), headerArgs(text.slice(src.from).split("\n", 1)[0])].reduce(mergeArgs);
+  let lo = 0, hi = heads.length; // the last heading before SRC (binary search), then its parents
+  while (lo < hi) { const mid = (lo + hi) >> 1; if (heads[mid].from < src.from) lo = mid + 1; else hi = mid; }
+  const sub: Record<string, string>[] = [];
+  for (let h = lo - 1; h >= 0; h = heads[h].up) sub.unshift(heads[h].args[""] ?? {}, heads[h].args[lang] ?? {});
+  return [file[""] ?? {}, file[lang] ?? {}, ...sub, ...hs.map(headerArgs), headerArgs(text.slice(src.from).split("\n", 1)[0])].reduce(mergeArgs);
 }
 
 /** SRC's `:var` pairs (from all the places `blockArgs` reads). */
-const blockVars = (text: string, src: Src, file = fileArgs(text)) => parseVars(blockArgs(text, src, file).var ?? "");
+const blockVars = (text: string, src: Src, note = noteArgs(text)) => parseVars(blockArgs(text, src, note).var ?? "");
 
 /** The `:noweb` values that expand references when running and when tangling; any other value is org's `no`. */
 const NOWEB = { run: ["yes", "no-export", "strip-export", "eval"], tangle: ["yes", "tangle", "no-export", "strip-export"] };
@@ -246,8 +291,8 @@ const NOWEB = { run: ["yes", "no-export", "strip-export", "eval"], tangle: ["yes
  *  each `<<name>>` (a plain name, so `cat <<EOF` stays) becomes the code of the block under `#+NAME: name`, expanded
  *  the same way by its own `:noweb`, with the text before `<<` repeated on each of its lines. An unknown name or a
  *  cycle (STACK: the names being expanded) is an error. `<<name()>>` (results) is not supported. */
-export function expandNoweb(text: string, src: Src, mode: "run" | "tangle", file = fileArgs(text), stack: string[] = [], idx?: Map<string, Src>): { code: string } | { error: string } {
-  if (!NOWEB[mode].includes(blockArgs(text, src, file).noweb ?? "no")) return { code: src.code };
+export function expandNoweb(text: string, src: Src, mode: "run" | "tangle", note = noteArgs(text), stack: string[] = [], idx?: Map<string, Src>): { code: string } | { error: string } {
+  if (!NOWEB[mode].includes(blockArgs(text, src, note).noweb ?? "no")) return { code: src.code };
   const me = nameAbove(text, src.from), st = me ? [...stack, me] : stack, nothing = mode === "run" ? "nothing ran" : "nothing was tangled";
   let error = "";
   const code = src.code.split("\n").map((l) => { let last = 0, pre = ""; return l.replace(/(?<!<)<<([^\s<>()"'$`]+)>>/g, (ref, name: string, off: number) => {
@@ -255,7 +300,7 @@ export function expandNoweb(text: string, src: Src, mode: "run" | "tangle", file
     if (st.includes(name)) return (error = `<<${name}>> is a cycle (${[...st, name].join(" → ")}); ${nothing}.`), ref;
     const n = (idx ??= srcIndex(text)).get(name);
     if (!n) return (error = `<<${name}>>: no code block named “${name}” in this note; ${nothing}.`), ref;
-    const e = expandNoweb(text, n, mode, file, st, idx);
+    const e = expandNoweb(text, n, mode, note, st, idx);
     if ("error" in e) return (error = e.error), ref;
     // The repeat prefix is the text before the ref as it reads in the output: earlier refs on the line count as their last line.
     const lines = dedent(e.code.replace(/\n+$/, "").split("\n")), pf = pre + l.slice(last, off);
@@ -282,7 +327,7 @@ const NUM = /^-?(0|[1-9]\d*)(\.\d+)?$/;
 /** Values for `:var` PAIRS: `"quoted"` and numbers as written, any other value names a block's results (or a named
  *  result). A named block without results yet comes back as `need` (run it first; for a chain, the deepest one); STACK
  *  holds the names being resolved, so a reference back to one is a cycle. */
-export function resolveVars(text: string, pairs: [string, string][], stack: string[] = [], file = fileArgs(text)): { vars: Var[] } | { need: Job } | { error: string } {
+export function resolveVars(text: string, pairs: [string, string][], stack: string[] = [], note = noteArgs(text)): { vars: Var[] } | { need: Job } | { error: string } {
   const vars: Var[] = [];
   for (const [k, v] of pairs) {
     if (!/^[A-Za-z_]\w*$/.test(k)) return { error: `:var ${k}: not a shell variable name.` };
@@ -293,7 +338,7 @@ export function resolveVars(text: string, pairs: [string, string][], stack: stri
     const n = named(text, v);
     if (!n) return { error: `:var ${k}=${v}: no #+NAME: ${v} in this note; nothing ran.` };
     if (n.result != null) { vars.push([k, n.result, "ref"]); continue; }
-    const d = resolveVars(text, blockVars(text, n.src!, file), [...stack, v], file), c = expandNoweb(text, n.src!, "run", file);
+    const d = resolveVars(text, blockVars(text, n.src!, note), [...stack, v], note), c = expandNoweb(text, n.src!, "run", note);
     if ("error" in c) return c;
     return "vars" in d ? { need: { src: n.src!, code: c.code, vars: d.vars, at: n.src!, name: v } } : d;
   }
@@ -307,9 +352,9 @@ export function babelJob(text: string, pos: number): Job | { need: Job } | { err
   if (!here && !call) return null;
   const name = here ? nameAbove(text, here.from) : call!.name, src = here ?? named(text, name)?.src;
   if (!src) return { error: `No code block named “${name}” in this note.` };
-  const file = fileArgs(text), pairs = new Map(blockVars(text, src, file));
+  const note = noteArgs(text), pairs = new Map(blockVars(text, src, note));
   for (const [k, v] of call?.args ?? []) pairs.set(k, v);
-  const r = resolveVars(text, [...pairs], name ? [name] : [], file), c = expandNoweb(text, src, "run", file);
+  const r = resolveVars(text, [...pairs], name ? [name] : [], note), c = expandNoweb(text, src, "run", note);
   if ("error" in c) return c;
   return "vars" in r ? { src, code: c.code, vars: r.vars, at: call ?? src, name: here ? name : "" } : r;
 }
