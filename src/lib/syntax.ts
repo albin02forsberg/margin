@@ -54,9 +54,9 @@ const VALUES: Record<string, string[]> = { "clocktable:block": ["today", "yester
 /** `#+begin_src` languages: the ones `babel.rs` runs, and mermaid diagrams. */
 const LANGS: [string, string][] = [["sh", "runs with Ctrl+Enter (when listed in Run code blocks)"], ["shell", "runs as sh"], ["bash", "runs with bash"], ["zsh", "runs with zsh"], ["python", "runs with python3"], ["python3", "runs with python3"], ["node", "runs with node"], ["js", "runs with node"], ["javascript", "runs with node"], ["ruby", "runs with ruby"], ["perl", "runs with perl"], ["mermaid", "diagram shown under the block"]];
 /** Src header arguments `babel.ts` reads. */
-const HEADERS: [string, string][] = [["tangle", "file to tangle into, yes or no"], ["shebang", "first line of the tangled file, makes it executable"], ["mkdirp", "yes: create missing folders when tangling"], ["var", "x=NAME: a named result or value"], ["exports", "code, results, both or none in exports"], ["results", "silent, none or append"], ["noweb", "yes: expand <<name>> references"], ["dir", "directory the block runs in"]];
+const HEADERS: [string, string][] = [["tangle", "file to tangle into, yes or no"], ["shebang", "first line of the tangled file, makes it executable"], ["mkdirp", "yes: create missing folders when tangling"], ["var", "x=NAME: a named result or value"], ["exports", "code, results, both or none in exports"], ["results", "silent, none or append"], ["noweb", "yes: expand <<name>> references"], ["dir", "directory the block runs in"], ["cache", "yes: skip the run when code and :var inputs are unchanged"]];
 /** Fixed values of the src header arguments above. */
-const SRC_VALUES: Record<string, string[]> = { results: ["silent", "none", "append"], noweb: ["yes", "no", "tangle", "eval", "no-export", "strip-export"] };
+const SRC_VALUES: Record<string, string[]> = { cache: ["yes", "no"], results: ["silent", "none", "append"], noweb: ["yes", "no", "tangle", "eval", "no-export", "strip-export"] };
 /** Property keys Margin reads (org.rs, links). */
 const PROPS: [string, string][] = [
   ["ID", "unique id for [[id:…]] links"], ["CUSTOM_ID", "anchor for [[#…]] links"], ["CATEGORY", "agenda category"], ["EFFORT", "estimate, 1:30"],

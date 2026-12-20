@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { srcAt, srcBlocks, resultsChange, diagramKey, headerArgs, tangleFiles, parseVars, named, callAt, babelJob, shellVars, varsFor, valueCode, blockArgs, fileArgs, expandNoweb, resultsMode, resultsStatus, type Tangled } from "./babel.ts";
+import { srcAt, srcBlocks, resultsChange, diagramKey, headerArgs, tangleFiles, parseVars, named, callAt, babelJob, shellVars, varsFor, valueCode, blockArgs, fileArgs, expandNoweb, resultsMode, resultsStatus, resultsAt, cacheKey, type Tangled } from "./babel.ts";
 import { execFileSync } from "node:child_process";
 
 test("headerArgs reads :key value pairs, quoted values and bare keys", () => {
@@ -67,6 +67,33 @@ test("append to a drawer, table or empty result keeps order in one #+RESULTS:", 
   assert.equal(ap(src + "#+RESULTS:\n| 1 | 2 |\nafter", "b"), src + "#+RESULTS:\n: | 1 | 2 |\n: b\nafter");
   assert.equal(ap(ap(src + "#+RESULTS:\n| 1 |\n", "b"), "z", false), src + "#+RESULTS:\n: z\n");
   assert.equal(ap(src + "#+RESULTS:\n* Heading", "b"), src + "#+RESULTS:\n: b\n* Heading");
+});
+
+test(":cache yes writes #+RESULTS[hash]:, resultsAt reads it back, append keeps the name and takes the new hash", () => {
+  const ch = (t: string, o: string, name = "", append = false, hash = "") => ((c) => t.slice(0, c.from) + c.insert + t.slice(c.to))(resultsChange(t, srcAt(t, 5)!, o, name, append, hash));
+  const src = "#+begin_src sh\nx\n#+end_src", s = srcAt(src, 5)!;
+  const a = ch(src, "1", "n", false, "ab12");
+  assert.equal(a, src + "\n\n#+RESULTS[ab12]: n\n: 1");
+  assert.equal(resultsAt(a, s.end)?.hash, "ab12");
+  assert.equal(resultsAt(src + "\n#+RESULTS:\n: 1", s.end)?.hash, "");
+  assert.equal(ch(a, "2", "n", false, "cd34"), src + "\n\n#+RESULTS[cd34]: n\n: 2", "a hashed result is replaced");
+  assert.equal(ch(a, "2", "n"), src + "\n\n#+RESULTS: n\n: 2", "no :cache: plain head");
+  assert.equal(ch(src + "\n#+RESULTS:\n: 1\nafter", "2", "", false, "ff"), src + "\n#+RESULTS[ff]:\n: 2\nafter", "an unhashed result is replaced");
+  assert.equal(ch(a, "2", "n", true, "cd34"), src + "\n\n#+RESULTS[cd34]: n\n: 1\n: 2");
+  assert.equal(ch(src + "\n#+RESULTS:\n| 1 |\nafter", "2", "", true, "ee"), src + "\n#+RESULTS[ee]:\n: | 1 |\n: 2\nafter");
+  // :var reads a hashed result like any other; a block with one needs no run first
+  const nb = "#+NAME: foo\n#+begin_src sh :cache yes\necho 1\n#+end_src\n\n#+RESULTS[ab]: foo\n: 1\n\n#+begin_src sh :var x=foo\necho $x\n#+end_src";
+  assert.deepEqual(named(nb, "foo")?.result, "1");
+  assert.deepEqual((babelJob(nb, nb.indexOf("echo $x")) as { vars: unknown }).vars, [["x", "1", "ref"]]);
+});
+
+test("cacheKey is a stable SHA-1 of code, vars and header args (not :cache)", async () => {
+  const k = await cacheKey("echo 1", [["x", "1", "num"]], { cache: "yes", results: "output" });
+  assert.match(k, /^[0-9a-f]{40}$/);
+  assert.equal(await cacheKey("echo 1", [["x", "1", "num"]], { results: "output", cache: "no" }), k, "key order and :cache don't count");
+  assert.notEqual(await cacheKey("echo 2", [["x", "1", "num"]], { results: "output" }), k, "code");
+  assert.notEqual(await cacheKey("echo 1", [["x", "2", "num"]], { results: "output" }), k, "a :var value");
+  assert.notEqual(await cacheKey("echo 1", [["x", "1", "num"]], { results: "output", dir: "a" }), k, "a header arg");
 });
 
 test("fileArgs ignores #+PROPERTY inside closed blocks, but not after an unclosed #+begin_", () => {
