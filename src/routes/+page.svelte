@@ -14,7 +14,7 @@
   import type { ChangeSet, ChangeSpec, EditorState } from "@codemirror/state";
   import * as ed from "$lib/editor";
   import { linkFor, asUrl, asWebUrl } from "$lib/weblink";
-  import { babelJob, resultsAt, cacheKey, resultsChange, resultsMode, evalMode, resultsTable, tableOutput, resultsStatus, blockArgs, wrapCode, varsFor, valueCode, tangleFiles } from "$lib/babel";
+  import { babelJob, resultsAt, cacheKey, resultsChange, resultsMode, evalMode, resultsTable, tableOutput, resultsStatus, blockArgs, wrapCode, varsFor, valueCode, tangleFiles, runOrder } from "$lib/babel";
   import { svgs } from "$lib/diagram";
   import { accepted, changeLabel, hitKey, type Hit as ReplaceHit } from "$lib/replace";
   import { affectsBibKeywords, bibKeywords, citeText, type BibEntry } from "$lib/cite";
@@ -1661,56 +1661,86 @@
 
   /** Code (note path, language, exact text) the user agreed to run this session; changed code asks again. */
   const babelOk = new Set<string>();
-  /** Ctrl+Enter / Space i r in a #+begin_src block or on a #+CALL: line: run it (only languages in babel_languages)
-   *  with its `:var`s and put its output in the #+RESULTS: under it, one undo step. A `:var` naming a block without
-   *  results runs that block first. Elsewhere: false, so Ctrl+Enter keeps its default. */
+  /** Ctrl+Enter / Space i r in a #+begin_src block or on a #+CALL: line: run it (`runAt` the cursor). Elsewhere:
+   *  false, so Ctrl+Enter keeps its default. */
   function runBlock() {
-    const at = () => babelJob(view.state.doc.toString(), view.state.selection.main.head);
-    if (!inFile() || !at()) return false;
-    return (async () => {
-      const path = tab.path!;
-      for (let dep = true; dep; ) {
-        const job = at();
-        if (!job) return;
-        if ("error" in job) return flash(job.error);
-        const run = "need" in job ? job.need : job, { src } = run;
-        dep = "need" in job;
-        const lang = src.lang.toLowerCase(), what = `${dep ? `“${run.name}” (a :var needs its results first)` : `this ${src.lang} block`}`;
-        const args = blockArgs(view.state.doc.toString(), src), ev = evalMode(args);
-        if (ev === "no") return flash(`${dep ? `“${run.name}”` : "This block"} has :eval no, so it doesn't run.`);
-        if (lang === "mermaid") return flash("Mermaid blocks don't run: the diagram shows under the block.");
-        if (!((cfg.config.babel_languages ?? []) as string[]).some((l) => l.trim().toLowerCase() === lang))
-          return flash(`${src.lang ? `${src.lang} blocks` : "Blocks without a language"} don't run: list ${lang || "sh"} under “Run code blocks” in Settings (Space f c).`);
-        const dir = args.dir?.trim() ?? "";
-        const table = resultsTable(args) || run.header != null; // :results table, or a :var table's header to put back
-        const body = wrapCode(run.code, args), key = `${path}\n${lang}\n${dir}\n${body}`, code = valueCode(src.lang, body, args.results, varsFor(src.lang, run.vars), table); // :noweb expanded, so an edited <<ref>> asks again
-        // :cache yes (not on a #+CALL: line, nor :results silent / none, which keep no results): unchanged → no run.
-        const cache = args.cache?.trim().toLowerCase() === "yes" && run.at === src && (dep || !["silent", "none"].includes(resultsMode(args)));
-        const old = cache ? resultsAt(view.state.doc.toString(), src.end)?.hash : undefined, hash = cache ? await cacheKey(run.code, run.vars, args) : "";
-        if (cache && !dep && old === hash) return flash("Cached (unchanged).");
-        if (ev === "query" || !babelOk.has(key)) { // :eval query always asks, and is never remembered
-          const go = await pick({ prompt: `Run ${what} in ${path.replace(/[\\/][^\\/]*$/, "")}${dir ? "/" + dir : ""}? It runs as you, with a 10 s limit:`, body: code || "(empty)", items: [{ label: "Run", value: true }, { label: "Cancel", value: false }] });
-          if (go !== true) return view.focus();
-          if (ev !== "query") babelOk.add(key);
-          view.focus();
-        }
-        flash(`Running ${dep ? `“${run.name}”` : `the ${src.lang} block`}…`);
-        const r = await call<{ output: string; exit: number | null }>("babel_run", { note: path, dir, lang: src.lang, code });
-        // Edited or switched away while it ran: only write when the cursor still asks for the same run.
-        const again = tab?.path === path ? at() : null, now = again && ("need" in again ? again.need : "src" in again ? again : null);
-        if (!now || now.code !== run.code || now.src.lang !== src.lang || now.name !== run.name || varsFor(src.lang, now.vars) !== varsFor(src.lang, run.vars))
-          return flash("The block changed while it ran; result not written.");
-        // :results silent / none leave the note alone (a dependency always writes, or :var could never read it).
-        const mode = dep ? "replace" : resultsMode(blockArgs(view.state.doc.toString(), now.src));
-        if (mode === "silent" || mode === "none") {
-          return flash(resultsStatus(mode, r.exit, r.output));
-        }
-        const t = table && r.exit === 0 ? tableOutput(r.output, now.header) : null; // anything else stays `: ` lines
-        view.dispatch({ changes: resultsChange(view.state.doc.toString(), now.at, t ?? r.output, now.name, mode === "append", blockArgs(view.state.doc.toString(), now.src).wrap, r.exit === 0 ? hash : "", t != null) });
-        if (r.exit !== 0) return flash(`⚠ ${dep ? `“${run.name}”` : "The block"} ${r.exit == null ? "was stopped" : `exited with ${r.exit}`}.`);
-        flash("Ran the block.");
+    const pos = () => view.state.selection.main.head;
+    if (!inFile() || !babelJob(view.state.doc.toString(), pos())) return false;
+    return runAt(pos);
+  }
+
+  /** Run the block or #+CALL: line at POS() (only languages in babel_languages) with its `:var`s and put its output
+   *  in the #+RESULTS: under it, one undo step. A `:var` naming a block without results runs that block first. POS is
+   *  asked again after the run, so a batch re-finds its block by index. BATCH (run all): LABEL prefixes messages,
+   *  `:eval no` and a named block already run in DONE are skipped quietly, and a cancel counts as a failure. */
+  async function runAt(pos: () => number, batch?: { label: string; done: Set<string> }): Promise<"ran" | "cached" | "skipped" | "failed"> {
+    const at = () => { const p = pos(); return p < 0 ? null : babelJob(view.state.doc.toString(), p); };
+    const path = tab.path!, pre = batch?.label ?? "", fail = (m: string) => (flash(pre + m), "failed" as const);
+    for (let dep = true; dep; ) {
+      const job = at();
+      if (!job) return batch ? fail("the block is gone; stopped.") : "failed";
+      if ("error" in job) return fail(job.error);
+      const run = "need" in job ? job.need : job, { src } = run;
+      dep = "need" in job;
+      if (batch && !dep && run.name && batch.done.has(run.name)) return "skipped"; // already ran as a :var dependency
+      const lang = src.lang.toLowerCase(), what = `${dep ? `“${run.name}” (a :var needs its results first)` : `this ${src.lang} block`}`;
+      const args = blockArgs(view.state.doc.toString(), src), ev = evalMode(args);
+      if (ev === "no") return batch && !dep ? "skipped" : fail(`${dep ? `“${run.name}”` : "This block"} has :eval no, so it doesn't run.`);
+      if (lang === "mermaid") return fail("Mermaid blocks don't run: the diagram shows under the block.");
+      if (!((cfg.config.babel_languages ?? []) as string[]).some((l) => l.trim().toLowerCase() === lang))
+        return fail(`${src.lang ? `${src.lang} blocks` : "Blocks without a language"} don't run: list ${lang || "sh"} under “Run code blocks” in Settings (Space f c).`);
+      const dir = args.dir?.trim() ?? "";
+      const table = resultsTable(args) || run.header != null; // :results table, or a :var table's header to put back
+      const body = wrapCode(run.code, args), key = `${path}\n${lang}\n${dir}\n${body}`, code = valueCode(src.lang, body, args.results, varsFor(src.lang, run.vars), table); // :noweb expanded, so an edited <<ref>> asks again
+      // :cache yes (not on a #+CALL: line, nor :results silent / none, which keep no results): unchanged → no run.
+      const cache = args.cache?.trim().toLowerCase() === "yes" && run.at === src && (dep || !["silent", "none"].includes(resultsMode(args)));
+      const old = cache ? resultsAt(view.state.doc.toString(), src.end)?.hash : undefined, hash = cache ? await cacheKey(run.code, run.vars, args) : "";
+      if (cache && !dep && old === hash) { flash(pre + "Cached (unchanged)."); return "cached"; }
+      if (ev === "query" || !babelOk.has(key)) { // :eval query always asks, and is never remembered
+        const go = await pick({ prompt: `Run ${what} in ${path.replace(/[\\/][^\\/]*$/, "")}${dir ? "/" + dir : ""}? It runs as you, with a 10 s limit:`, body: code || "(empty)", items: [{ label: "Run", value: true }, { label: "Cancel", value: false }] });
+        view.focus();
+        if (go !== true) return batch ? fail("cancelled; stopped.") : "failed";
+        if (ev !== "query") babelOk.add(key);
       }
-    })();
+      flash(`${pre}Running ${dep ? `“${run.name}”` : `the ${src.lang} block`}…`);
+      const r = await call<{ output: string; exit: number | null }>("babel_run", { note: path, dir, lang: src.lang, code });
+      // Edited or switched away while it ran: only write when POS still asks for the same run.
+      const again = tab?.path === path ? at() : null, now = again && ("need" in again ? again.need : "src" in again ? again : null);
+      if (!now || now.code !== run.code || now.src.lang !== src.lang || now.name !== run.name || varsFor(src.lang, now.vars) !== varsFor(src.lang, run.vars))
+        return fail("The block changed while it ran; result not written.");
+      if (run.name) batch?.done.add(run.name);
+      // :results silent / none leave the note alone (a dependency always writes, or :var could never read it).
+      const mode = dep ? "replace" : resultsMode(blockArgs(view.state.doc.toString(), now.src));
+      if (mode === "silent" || mode === "none") {
+        flash(pre + resultsStatus(mode, r.exit, r.output));
+        return r.exit === 0 ? "ran" : "failed";
+      }
+      const t = table && r.exit === 0 ? tableOutput(r.output, now.header) : null; // anything else stays `: ` lines
+      view.dispatch({ changes: resultsChange(view.state.doc.toString(), now.at, t ?? r.output, now.name, mode === "append", blockArgs(view.state.doc.toString(), now.src).wrap, r.exit === 0 ? hash : "", t != null) });
+      if (r.exit !== 0) return fail(`⚠ ${dep ? `“${run.name}”` : "The block"} ${r.exit == null ? "was stopped" : `exited with ${r.exit}`}.`);
+      flash(pre + "Ran the block.");
+    }
+    return "ran";
+  }
+
+  /** Palette: run every code block of the note (SUBTREE: under the heading at the cursor) in order, like
+   *  org-babel-execute-buffer / -subtree (mermaid and `:eval no` skipped); stops at the first that fails or is cancelled. */
+  async function runAll(subtree: boolean) {
+    if (!inFile()) return flash("Open a note first.");
+    const path = tab.path!, all = runOrder(view.state.doc.toString()), r = subtree ? ed.narrowRange(view.state, view.state.selection.main.head) : null;
+    if (subtree && !r) return flash("Put the cursor under a heading first.");
+    const ks = all.flatMap((p, k) => (!r || (p >= r.from && p < r.to) ? [k] : []));
+    if (!ks.length) return flash(`No code blocks to run in this ${subtree ? "subtree" : "note"}.`);
+    const batch = { label: "", done: new Set<string>() }, n = { ran: 0, cached: 0 };
+    for (const k of ks) {
+      const p = tab?.path === path ? runOrder(view.state.doc.toString())[k] : undefined;
+      if (p == null) return flash("The note changed; stopped running code blocks.");
+      batch.label = `Block at line ${view.state.doc.lineAt(p).number}: `;
+      const s = await runAt(() => runOrder(view.state.doc.toString())[k] ?? -1, batch);
+      if (s === "failed") return;
+      if (s !== "skipped") n[s]++;
+    }
+    flash(`Ran ${n.ran} block${n.ran === 1 ? "" : "s"}${n.cached ? `, ${n.cached} cached` : ""}.`);
   }
 
   /** Palette: org-babel-tangle the note's (unsaved too) `:tangle` blocks into files beside it. Files whose content
@@ -4176,6 +4206,8 @@
     { label: "Insert transclusion (show a heading from another note here)…", leader: "i T", run: insertTransclusion },
     { label: "Insert link to the clipboard URL with its page title", leader: "i U", run: insertTitledLink },
     { label: "Run the code block or #+CALL: line at the cursor into #+RESULTS: (opt-in: Run code blocks setting)", keys: ["Ctrl+Enter"], leader: "i r", ctx: "editor", run: runBlock },
+    { label: "Notes: run all code blocks in the note, in order (org-babel-execute-buffer)", run: () => act(() => runAll(false)) },
+    { label: "Notes: run the code blocks in this subtree, in order (org-babel-execute-subtree)", run: () => act(() => runAll(true)) },
     { label: "Notes: tangle code blocks to files (#+begin_src … :tangle path)", run: () => act(tangleNote) },
     { label: "Insert date…", leader: "i d", run: insertDate },
     { label: "Insert footnote (Enter on [fn:N] jumps there and back)", leader: "i f", run: () => inFile() && ed.insertFootnote(view) },

@@ -2553,6 +2553,21 @@ describe("Run code blocks (babel)", () => {
     await browser.keys([Key.Ctrl, "s"]);
     await fileMatches(file(), (s) => s === doc, "undo didn't remove the results");
   });
+
+  it("palette: run all code blocks runs them in order, a :var dependency once, and stops at one that can't run (#1579)", async () => {
+    writeFileSync(join(d.notes, "all.org"), "#+title: All\n\n#+begin_src sh :var x=one\necho \"got $x\"\n#+end_src\n\n#+NAME: one\n#+begin_src sh\necho 1\n#+end_src\n\n#+begin_src python\nprint(2)\n#+end_src\n");
+    await browser.keys([Key.Ctrl, "p"]);
+    await answer("Open a note", "All");
+    await find(".status .file", "all.org");
+    await noPicker();
+    await palette("run all code blocks in the note");
+    await answer("Run “one”", "Run"); // the dependency first
+    await answer("Run this sh block", "Run");
+    await find(".status .msg", "python blocks don't run"); // "one" isn't run (or asked) again
+    assert.equal((await texts(".picker")).length, 0, "asked again for a block that already ran");
+    await browser.keys([Key.Ctrl, "s"]);
+    await fileMatches(join(d.notes, "all.org"), (s) => s.includes("#+end_src\n\n#+RESULTS:\n: got 1\n\n#+NAME: one") && s.includes("#+RESULTS: one\n: 1\n") && s.split("#+RESULTS").length === 3, "results not written once per block");
+  });
 });
 
 describe("Tag rename and open task-search tabs", () => {
