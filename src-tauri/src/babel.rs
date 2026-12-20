@@ -192,7 +192,8 @@ fn result_end(ls: &[&str], mut j: usize) -> usize {
 
 /// TEXT as org export sees it with `:exports` (#1532): `code` drops a src block's `#+RESULTS:`, `results` drops the
 /// block (with its `#+NAME:`/`#+HEADER:` lines) and keeps its results, `none` drops both, `both` keeps both. Read
-/// from `#+PROPERTY: header-args[:LANG][+]`, then the `#+HEADER:` lines above the block, then the begin line (last wins).
+/// from `#+PROPERTY: header-args[:LANG][+]`, then the `:header-args[:LANG]:` properties of the headings above the block
+/// (outermost first), then the `#+HEADER:` lines above it, then the begin line (last wins).
 /// No `:exports` (or an unknown value) keeps both, as Margin always exported; mermaid diagrams are left alone.
 pub fn apply_exports(text: &str) -> String {
     use regex::Regex;
@@ -202,6 +203,8 @@ pub fn apply_exports(text: &str) -> String {
     static AFFIL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^\s*#\+(name|header|caption|attr_[\w-]+|plot)\s*:").unwrap());
     static HEADER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^\s*#\+header:(.*)").unwrap());
     static RESULTS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^\s*#\+results(\[[^\]]*\])?:").unwrap());
+    static PLAN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*(SCHEDULED|DEADLINE|CLOSED):").unwrap());
+    static DRAWER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^\s*:header-args(?::([^\s:+]+))?:(?:\s+(.*))?$").unwrap());
     if !text.to_lowercase().contains(":exports") {
         return text.to_string();
     }
@@ -215,11 +218,24 @@ pub fn apply_exports(text: &str) -> String {
     let file: HashMap<String, Option<String>> = raw.into_iter().map(|(k, v)| (k, exports_arg(&v))).collect();
     let ls: Vec<&str> = text.split_inclusive('\n').collect();
     let low = |k: usize| ls[k].trim().to_lowercase();
+    let level = |k: usize| Some(ls[k].bytes().take_while(|&b| b == b'*').count()).filter(|&n| n > 0 && ls[k][n..].chars().next().is_none_or(char::is_whitespace));
+    // A heading's drawer `:exports` by language, as `headingArgs` in babel.ts: the drawer comes right under the
+    // heading or after its planning line, and needs its `:END:` before the next heading.
+    let drawer = |mut k: usize| -> HashMap<String, Option<String>> {
+        k += usize::from(k < ls.len() && PLAN.is_match(ls[k]));
+        let Some(e) = (k < ls.len() && low(k) == ":properties:").then(|| (k + 1..ls.len()).take_while(|&e| level(e).is_none()).find(|&e| low(e) == ":end:")).flatten() else { return HashMap::new() };
+        (k + 1..e).filter_map(|e| DRAWER.captures(ls[e].trim_end())).map(|c| (c.get(1).map_or("", |m| m.as_str()).to_lowercase(), c.get(2).and_then(|m| exports_arg(m.as_str())))).collect()
+    };
+    let mut heads: Vec<(usize, HashMap<String, Option<String>>)> = Vec::new(); // the headings above line I, outermost first
     let mut keep = vec![true; ls.len()];
     let mut i = 0;
     while i < ls.len() {
         let t = low(i);
         let Some(kind) = t.strip_prefix("#+begin_").map(|r| r.split(|c: char| !(c.is_alphanumeric() || c == '_')).next().unwrap_or("").to_string()) else {
+            if let Some(n) = level(i) {
+                heads.retain(|h| h.0 < n);
+                heads.push((n, drawer(i + 1)));
+            }
             i += 1;
             continue;
         };
@@ -234,7 +250,8 @@ pub fn apply_exports(text: &str) -> String {
         let a = (0..i).rev().take_while(|&k| AFFIL.is_match(ls[k])).last().unwrap_or(i);
         let hs = (a..i).filter_map(|k| HEADER.captures(ls[k]).and_then(|c| exports_arg(&c[1])));
         let at = |l: &str| file.get(l).cloned().flatten();
-        let mode = at("").into_iter().chain(at(&lang)).chain(hs).chain(exports_arg(after)).last().unwrap_or_default();
+        let sub = heads.iter().flat_map(|(_, d)| [d.get("").cloned().flatten(), d.get(&lang).cloned().flatten()]).flatten();
+        let mode = at("").into_iter().chain(at(&lang)).chain(sub).chain(hs).chain(exports_arg(after)).last().unwrap_or_default();
         let r = (j + 1..ls.len()).find(|&k| !ls[k].trim().is_empty()).filter(|&k| RESULTS.is_match(ls[k]));
         let res = r.map(|r| (r, result_end(&ls, r + 1)));
         if lang != "mermaid" {
@@ -386,6 +403,24 @@ mod exports_tests {
         assert_eq!(apply_exports(&format!("{p}{}", BLOCK.replace("{}", ""))), format!("{p}\n\nafter\n"), "an append keeps the earlier :exports");
         let p = "#+PROPERTY: header-args+ :exports none\n#+PROPERTY: header-args :dir x\n";
         assert_eq!(apply_exports(&format!("{p}{}", BLOCK.replace("{}", ""))), format!("{p}{}", BLOCK.replace("{}", "")), "a plain line resets");
+    }
+
+    #[test]
+    fn subtree_property() {
+        let b = BLOCK.replace("{}", "");
+        let h = "* A\nSCHEDULED: <2026-12-21 Mon>\n:PROPERTIES:\n:header-args:SH: :exports none\n:END:\n";
+        assert_eq!(apply_exports(&format!("{h}{b}")), format!("{h}\n\nafter\n"), "after a planning line, LANG any case");
+        let p = "#+PROPERTY: header-args :exports none\n";
+        let h = "* A\n:PROPERTIES:\n:header-args: :exports results\n:END:\n** B\n:PROPERTIES:\n:header-args: :dir x\n:END:\n";
+        assert_eq!(apply_exports(&format!("{p}{h}{b}")), format!("{p}{h}\n#+RESULTS: n\n: hi\n\nafter\n"), "beats the file, inherited");
+        let h = "* A\n:PROPERTIES:\n:header-args: :exports none\n:END:\n* B\n";
+        assert_eq!(apply_exports(&format!("{h}{b}")), format!("{h}{b}"), "not from a sibling");
+        let h = "* A\n:PROPERTIES:\n:header-args:python: :exports none\n:END:\n";
+        assert_eq!(apply_exports(&format!("{h}{b}")), format!("{h}{b}"), "another language's");
+        let h = "* A\n:PROPERTIES:\n:header-args: :exports none\n** B\n:END:\n";
+        assert_eq!(apply_exports(&format!("{h}{b}")), format!("{h}{b}"), "a drawer without its :END:");
+        let h = "* A\n:PROPERTIES:\n:header-args: :exports none\n:END:\n#+begin_example\n* B\n#+end_example\n";
+        assert_eq!(apply_exports(&format!("{h}{b}")), format!("{h}\n\nafter\n"), "a heading in an example block");
     }
 
     #[test]

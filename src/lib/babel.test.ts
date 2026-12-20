@@ -353,6 +353,49 @@ test("blockArgs merges #+PROPERTY: header-args, header-args:LANG, #+HEADER: line
   assert.deepEqual(blockArgs("#+HEADER: :var a=1\r\n#+begin_src sh\r\n#+end_src", srcBlocks("#+HEADER: :var a=1\r\n#+begin_src sh\r\n#+end_src")[0]), { var: "a=1" });
 });
 
+test("blockArgs reads the :header-args: properties of the headings a block is under", () => {
+  const drawer = (...p: string[]) => [":PROPERTIES:", ...p, ":END:"];
+  const t = [
+    "#+PROPERTY: header-args :dir top :results silent",
+    "#+begin_src sh",
+    "#+end_src",
+    "* Build",
+    "SCHEDULED: <2026-12-21 Mon>",
+    ...drawer(":header-args: :dir build :var a=1", ":HEADER-ARGS:SH: :tangle b.sh"),
+    "#+begin_example",
+    "* Not a heading",
+    ...drawer(":header-args: :dir nope"),
+    "#+end_example",
+    "** Child",
+    ...drawer(":header-args:sh: :dir child :var b=2"),
+    "#+HEADER: :var c=3",
+    "#+begin_src sh :var d=4",
+    "#+end_src",
+    "#+begin_src python",
+    "#+end_src",
+    "** Sibling",
+    "#+begin_src SH",
+    "#+end_src",
+    "* Next",
+    ":PROPERTIES:",
+    ":header-args: :dir unclosed",
+    "#+begin_src sh",
+    "#+end_src",
+  ].join("\n");
+  const [top, child, py, sib, next] = srcBlocks(t).map((s) => blockArgs(t, s));
+  assert.deepEqual(top, { dir: "top", results: "silent" }, "a block before the first heading");
+  assert.deepEqual(child, { dir: "child", results: "silent", tangle: "b.sh", var: "a=1 b=2 c=3 d=4" });
+  assert.deepEqual(py, { dir: "build", results: "silent", var: "a=1" }, "header-args:sh is for sh blocks only");
+  assert.deepEqual(sib, { dir: "build", results: "silent", tangle: "b.sh", var: "a=1" }, "not a sibling's properties");
+  assert.deepEqual(next, { dir: "top", results: "silent" }, "a drawer needs its :END:");
+  assert.deepEqual((tangleFiles(t, "n.org") as Tangled[]).map((f) => [f.path, f.blocks]), [["b.sh", 2]]);
+  const j = babelJob(t, t.indexOf("#+begin_src sh :var d=4"));
+  assert.ok(j && "src" in j);
+  assert.deepEqual(j.vars.map(([k, v]) => k + v), ["a1", "b2", "c3", "d4"]);
+  const cut = "* A\n:PROPERTIES:\n:header-args: :dir a\n** B\n:END:\n#+begin_src sh\n#+end_src";
+  assert.deepEqual(blockArgs(cut, srcBlocks(cut)[0]), {}, "a heading ends an unclosed drawer");
+});
+
 test("babelJob reads :var from #+PROPERTY: and #+HEADER:, the begin line winning", () => {
   const t = "#+PROPERTY: header-args :var a=1 b=2\n#+HEADER: :var b=3\n#+begin_src sh :var c=4 a=5\necho\n#+end_src";
   const j = babelJob(t, t.indexOf("echo"));
