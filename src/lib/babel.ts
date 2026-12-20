@@ -199,10 +199,10 @@ export type Job = { src: Src; code: string; vars: Var[]; at: Pick<Src, "indent" 
 const mergeArgs = (a: Record<string, string>, b: Record<string, string>) =>
   ({ ...a, ...b, ...(a.var && b.var ? { var: a.var + " " + b.var } : {}) });
 
-/** The note's `#+PROPERTY: header-args …` lines by language ("" for all languages; the last line per key wins).
- *  Org's appending `header-args+` form is not supported and ignored. */
+/** The note's `#+PROPERTY: header-args …` lines by language ("" for all languages): a plain line replaces the earlier
+ *  ones for its key, org's appending `header-args+` / `header-args:LANG+` adds to them (later keys win, `:var`s join). */
 export function fileArgs(text: string): Record<string, Record<string, string>> {
-  const out: Record<string, Record<string, string>> = {};
+  const raw = new Map<string, string>();
   const ls = text.split("\n"), open = new Set<string>(); // OPEN: block names with no end after the lines scanned so far
   for (let i = 0; i < ls.length; i++) {
     const b = /^[ \t]*#\+begin_(\w+)/i.exec(ls[i]), nm = b?.[1].toLowerCase() ?? "";
@@ -213,10 +213,12 @@ export function fileArgs(text: string): Record<string, Record<string, string>> {
       if (j < ls.length) { i = j; continue; }
       open.add(nm); // no end after i means none after any later line either
     }
-    const m = /^[ \t]*#\+property:[ \t]+header-args(?::([^\s+]+))?(?!\S)(.*)/i.exec(ls[i]);
-    if (m) out[(m[1] ?? "").toLowerCase()] = headerArgs(m[2] ?? "");
+    const m = /^[ \t]*#\+property:[ \t]+header-args(?::([^\s+]+))?(\+)?(?!\S)(.*)/i.exec(ls[i]);
+    if (!m) continue;
+    const k = (m[1] ?? "").toLowerCase();
+    raw.set(k, m[2] && raw.has(k) ? raw.get(k) + " " + m[3] : m[3]);
   }
-  return out;
+  return Object.fromEntries([...raw].map(([k, v]) => [k, headerArgs(v)]));
 }
 
 /** SRC's header arguments as org merges them, lowest precedence first: the note's `#+PROPERTY: header-args`, then

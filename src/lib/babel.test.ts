@@ -82,6 +82,17 @@ test("fileArgs ignores #+PROPERTY inside closed blocks, but not after an unclose
   assert.deepEqual(fileArgs("#+begin_quote\n#+begin_quote\n#+PROPERTY: header-args :dir /tmp\n#+begin_example\n#+PROPERTY: header-args :dir /x\n#+end_example\n"), { "": { dir: "/tmp" } });
 });
 
+test("fileArgs appends org's header-args+ / header-args:LANG+ lines; a plain line resets", () => {
+  const p = (...l: string[]) => fileArgs(l.map((x) => "#+PROPERTY: " + x).join("\n"));
+  assert.deepEqual(p("header-args :results silent", "header-args+ :dir scripts", "header-args:sh+ :var env=\"prod\""),
+    { "": { results: "silent", dir: "scripts" }, sh: { var: 'env="prod"' } });
+  assert.deepEqual(p("header-args:sh :var a=1 :dir x", "header-args:SH+ :var b=2 :dir y"), { sh: { var: "a=1 b=2", dir: "y" } });
+  assert.deepEqual(p("header-args :dir x", "header-args+ :results silent", "header-args :tangle t.sh"), { "": { tangle: "t.sh" } });
+  assert.deepEqual(p("header-args+x :dir x"), {});
+  const t = "#+PROPERTY: header-args :results silent\n#+PROPERTY: header-args+ :dir scripts\n#+begin_src sh\necho\n#+end_src";
+  assert.deepEqual(blockArgs(t, srcBlocks(t)[0]), { results: "silent", dir: "scripts" });
+});
+
 test("fileArgs handles a large note with thousands of blocks and an unclosed one", () => {
   const blk = "#+begin_src sh\necho x\n#+end_src\n" + "text\n".repeat(7);
   const t = blk.repeat(3000) + "#+begin_quote\n" + blk.repeat(3000) + "#+PROPERTY: header-args :dir /tmp\n";
@@ -318,8 +329,6 @@ test("blockArgs merges #+PROPERTY: header-args, header-args:LANG, #+HEADER: line
   const t = [
     "#+PROPERTY: header-args :tangle all.sh :mkdirp yes",
     "#+property: header-args:sh :var who=\"sh\"",
-    "#+PROPERTY: header-args+ :tangle ignored.sh",
-    "#+PROPERTY: header-args:sh+ :tangle ignored.sh",
     "#+HEADER: :var stray=1",
     "",
     "#+NAME: a",
