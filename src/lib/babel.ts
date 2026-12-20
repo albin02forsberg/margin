@@ -453,6 +453,11 @@ export function varsFor(lang: string, vars: [string, string, string?, string?][]
   return vars.map((x) => (l === "perl" ? `$${x[0]} = ${lit(x)};\n` : `${x[0]} = ${lit(x)}\n`)).join("");
 }
 
+/** CODE with `:prologue` before and `:epilogue` after it (empty ones skipped), as org-babel runs it; tangling leaves them out. */
+export function wrapCode(code: string, args: Record<string, string>): string {
+  return [args.prologue, code, args.epilogue].filter((s, i) => i === 1 || s?.trim()).join("\n");
+}
+
 /** CODE as org's `:results value` (the default) runs it for python and node: inside a function whose return value is
  *  printed (nothing for `None` / `undefined`), so `return 6*7` gives 42. `:results output` (RESULTS: the `:results`
  *  words), other languages and python with `from x import *` (not allowed in a function) run CODE as it is. Python

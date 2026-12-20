@@ -14,7 +14,7 @@
   import type { ChangeSet, ChangeSpec, EditorState } from "@codemirror/state";
   import * as ed from "$lib/editor";
   import { linkFor, asUrl, asWebUrl } from "$lib/weblink";
-  import { babelJob, resultsAt, cacheKey, resultsChange, resultsMode, evalMode, resultsTable, tableOutput, resultsStatus, blockArgs, varsFor, valueCode, tangleFiles } from "$lib/babel";
+  import { babelJob, resultsAt, cacheKey, resultsChange, resultsMode, evalMode, resultsTable, tableOutput, resultsStatus, blockArgs, wrapCode, varsFor, valueCode, tangleFiles } from "$lib/babel";
   import { svgs } from "$lib/diagram";
   import { accepted, changeLabel, hitKey, type Hit as ReplaceHit } from "$lib/replace";
   import { affectsBibKeywords, bibKeywords, citeText, type BibEntry } from "$lib/cite";
@@ -1683,7 +1683,7 @@
           return flash(`${src.lang ? `${src.lang} blocks` : "Blocks without a language"} don't run: list ${lang || "sh"} under “Run code blocks” in Settings (Space f c).`);
         const dir = args.dir?.trim() ?? "";
         const table = resultsTable(args) || run.header != null; // :results table, or a :var table's header to put back
-        const key = `${path}\n${lang}\n${dir}\n${run.code}`, code = valueCode(src.lang, run.code, args.results, varsFor(src.lang, run.vars), table); // :noweb expanded, so an edited <<ref>> asks again
+        const body = wrapCode(run.code, args), key = `${path}\n${lang}\n${dir}\n${body}`, code = valueCode(src.lang, body, args.results, varsFor(src.lang, run.vars), table); // :noweb expanded, so an edited <<ref>> asks again
         // :cache yes (not on a #+CALL: line, nor :results silent / none, which keep no results): unchanged → no run.
         const cache = args.cache?.trim().toLowerCase() === "yes" && run.at === src && (dep || !["silent", "none"].includes(resultsMode(args)));
         const old = cache ? resultsAt(view.state.doc.toString(), src.end)?.hash : undefined, hash = cache ? await cacheKey(run.code, run.vars, args) : "";

@@ -1,6 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+<<<<<<< ours
 import { srcAt, srcBlocks, resultsChange, diagramKey, headerArgs, tangleFiles, parseVars, named, callAt, babelJob, tableInput, shellVars, varsFor, valueCode, blockArgs, fileArgs, expandNoweb, resultsMode, evalMode, resultsStatus, resultsAt, cacheKey, tableOutput, resultsTable, type Tangled } from "./babel.ts";
+=======
+import { srcAt, srcBlocks, resultsChange, diagramKey, headerArgs, tangleFiles, parseVars, named, callAt, babelJob, tableInput, shellVars, varsFor, valueCode, blockArgs, fileArgs, expandNoweb, resultsMode, resultsStatus, resultsAt, cacheKey, wrapCode, tableOutput, resultsTable, type Tangled } from "./babel.ts";
+>>>>>>> theirs
 import { execFileSync } from "node:child_process";
 
 test("headerArgs reads :key value pairs, quoted values and bare keys", () => {
@@ -589,6 +593,7 @@ test("babelJob carries a :var table's stripped header; valueCode prints python a
   }
 });
 
+<<<<<<< ours
 test("evalMode reads :eval, inherited from #+PROPERTY and overridden per block", () => {
   const m = (a: string) => evalMode(headerArgs(`#+begin_src sh ${a}`));
   assert.deepEqual(["", ":eval yes", ":eval no", ":eval NEVER", ":eval query", ":eval no-export", ":eval never-export", ":eval query-export", ":eval"].map(m),
@@ -597,4 +602,16 @@ test("evalMode reads :eval, inherited from #+PROPERTY and overridden per block",
   const [a, b] = srcBlocks(t);
   assert.equal(evalMode(blockArgs(t, a)), "no");
   assert.equal(evalMode(blockArgs(t, b)), "yes");
+=======
+test("wrapCode puts :prologue and :epilogue around the code, not into tangling", () => {
+  assert.equal(wrapCode("echo b", {}), "echo b");
+  assert.equal(wrapCode("echo b", { prologue: "set -e", epilogue: "echo c" }), "set -e\necho b\necho c");
+  assert.equal(wrapCode("echo b", { prologue: " ", epilogue: "echo c" }), "echo b\necho c");
+  assert.deepEqual(headerArgs('#+begin_src sh :prologue "set -euo pipefail" :epilogue "echo x"'), { prologue: "set -euo pipefail", epilogue: "echo x" });
+  const doc = '#+PROPERTY: header-args:sh :prologue "set -e"\n#+HEADER: :epilogue "echo z"\n#+begin_src sh :tangle a.sh\necho b\n#+end_src\n';
+  const src = srcBlocks(doc)[0], args = blockArgs(doc, src);
+  assert.equal(wrapCode("echo b", args), "set -e\necho b\necho z");
+  const t = tangleFiles(doc, "n.org");
+  assert.ok(Array.isArray(t) && !t[0].content.includes("set -e"));
+>>>>>>> theirs
 });
