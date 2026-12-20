@@ -14,7 +14,7 @@
   import type { ChangeSet, ChangeSpec, EditorState } from "@codemirror/state";
   import * as ed from "$lib/editor";
   import { linkFor, asUrl, asWebUrl } from "$lib/weblink";
-  import { babelJob, resultsAt, cacheKey, resultsChange, resultsMode, resultsTable, tableOutput, resultsStatus, blockArgs, varsFor, valueCode, tangleFiles } from "$lib/babel";
+  import { babelJob, resultsAt, cacheKey, resultsChange, resultsMode, evalMode, resultsTable, tableOutput, resultsStatus, blockArgs, varsFor, valueCode, tangleFiles } from "$lib/babel";
   import { svgs } from "$lib/diagram";
   import { accepted, changeLabel, hitKey, type Hit as ReplaceHit } from "$lib/replace";
   import { affectsBibKeywords, bibKeywords, citeText, type BibEntry } from "$lib/cite";
@@ -1676,20 +1676,22 @@
         const run = "need" in job ? job.need : job, { src } = run;
         dep = "need" in job;
         const lang = src.lang.toLowerCase(), what = `${dep ? `“${run.name}” (a :var needs its results first)` : `this ${src.lang} block`}`;
+        const args = blockArgs(view.state.doc.toString(), src), ev = evalMode(args);
+        if (ev === "no") return flash(`${dep ? `“${run.name}”` : "This block"} has :eval no, so it doesn't run.`);
         if (lang === "mermaid") return flash("Mermaid blocks don't run: the diagram shows under the block.");
         if (!((cfg.config.babel_languages ?? []) as string[]).some((l) => l.trim().toLowerCase() === lang))
           return flash(`${src.lang ? `${src.lang} blocks` : "Blocks without a language"} don't run: list ${lang || "sh"} under “Run code blocks” in Settings (Space f c).`);
-        const args = blockArgs(view.state.doc.toString(), src), dir = args.dir?.trim() ?? "";
+        const dir = args.dir?.trim() ?? "";
         const table = resultsTable(args) || run.header != null; // :results table, or a :var table's header to put back
         const key = `${path}\n${lang}\n${dir}\n${run.code}`, code = valueCode(src.lang, run.code, args.results, varsFor(src.lang, run.vars), table); // :noweb expanded, so an edited <<ref>> asks again
         // :cache yes (not on a #+CALL: line, nor :results silent / none, which keep no results): unchanged → no run.
         const cache = args.cache?.trim().toLowerCase() === "yes" && run.at === src && (dep || !["silent", "none"].includes(resultsMode(args)));
         const old = cache ? resultsAt(view.state.doc.toString(), src.end)?.hash : undefined, hash = cache ? await cacheKey(run.code, run.vars, args) : "";
         if (cache && !dep && old === hash) return flash("Cached (unchanged).");
-        if (!babelOk.has(key)) {
+        if (ev === "query" || !babelOk.has(key)) { // :eval query always asks, and is never remembered
           const go = await pick({ prompt: `Run ${what} in ${path.replace(/[\\/][^\\/]*$/, "")}${dir ? "/" + dir : ""}? It runs as you, with a 10 s limit:`, body: code || "(empty)", items: [{ label: "Run", value: true }, { label: "Cancel", value: false }] });
           if (go !== true) return view.focus();
-          babelOk.add(key);
+          if (ev !== "query") babelOk.add(key);
           view.focus();
         }
         flash(`Running ${dep ? `“${run.name}”` : `the ${src.lang} block`}…`);

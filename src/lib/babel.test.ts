@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { srcAt, srcBlocks, resultsChange, diagramKey, headerArgs, tangleFiles, parseVars, named, callAt, babelJob, tableInput, shellVars, varsFor, valueCode, blockArgs, fileArgs, expandNoweb, resultsMode, resultsStatus, resultsAt, cacheKey, tableOutput, resultsTable, type Tangled } from "./babel.ts";
+import { srcAt, srcBlocks, resultsChange, diagramKey, headerArgs, tangleFiles, parseVars, named, callAt, babelJob, tableInput, shellVars, varsFor, valueCode, blockArgs, fileArgs, expandNoweb, resultsMode, evalMode, resultsStatus, resultsAt, cacheKey, tableOutput, resultsTable, type Tangled } from "./babel.ts";
 import { execFileSync } from "node:child_process";
 
 test("headerArgs reads :key value pairs, quoted values and bare keys", () => {
@@ -587,4 +587,14 @@ test("babelJob carries a :var table's stripped header; valueCode prints python a
     assert.equal(tableOutput(run("node", "node", "return [['a', 1], ['b|c']]")), "| a       | 1 |\n| b\\vertc |   |");
     assert.equal(run("node", "node", "return 'hi'"), "hi\n");
   }
+});
+
+test("evalMode reads :eval, inherited from #+PROPERTY and overridden per block", () => {
+  const m = (a: string) => evalMode(headerArgs(`#+begin_src sh ${a}`));
+  assert.deepEqual(["", ":eval yes", ":eval no", ":eval NEVER", ":eval query", ":eval no-export", ":eval never-export", ":eval query-export", ":eval"].map(m),
+    ["yes", "yes", "no", "no", "query", "yes", "yes", "yes", "yes"]);
+  const t = "#+PROPERTY: header-args :eval no\n#+begin_src sh\na\n#+end_src\n#+begin_src sh :eval yes\nb\n#+end_src";
+  const [a, b] = srcBlocks(t);
+  assert.equal(evalMode(blockArgs(t, a)), "no");
+  assert.equal(evalMode(blockArgs(t, b)), "yes");
 });
