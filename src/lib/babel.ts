@@ -1,4 +1,5 @@
 // Code blocks run on demand (Ctrl+Enter / Space i r, like org-babel): find the block, write #+RESULTS: under it.
+import { align, cells } from "./orgtable.ts";
 
 /** A `#+begin_src LANG … #+end_src` block: its language, code (org's `,*` / `,#+` escapes undone),
  *  indentation and the offsets of the start of its `#+begin_src` line and the end of its `#+end_src` line. */
@@ -93,17 +94,18 @@ export async function cacheKey(code: string, vars: Var[], args: Record<string, s
  *  first turned into `: ` lines (a drawer already holding `: ` lines becomes `: : x`) so the order is kept.
  *  WRAP (`:wrap quote`, bare `:wrap` is `results`; undefined for none) puts the output in `#+begin_quote … #+end_quote`
  *  instead, lines starting with `*` or `#+` comma-escaped (undone when read back); ignored when appending.
- *  HASH (`:cache yes`) writes `#+RESULTS[hash]:`; on append it replaces the old head's hash. */
-export function resultsChange(text: string, src: Pick<Src, "indent" | "end">, output: string, name = "", append = false, wrap?: string, hash = ""): { from: number; to: number; insert: string } {
-  const colon = (t: string) => t.split("\n").map((l) => (l ? `${src.indent}: ${l}` : `${src.indent}:`)).join("\n");
+ *  HASH (`:cache yes`) writes `#+RESULTS[hash]:`; on append it replaces the old head's hash. TABLE: OUTPUT is an org
+ *  table (`tableOutput`), written as it is; appended to a table (or empty result) it adds rows, to anything else `: ` lines. */
+export function resultsChange(text: string, src: Pick<Src, "indent" | "end">, output: string, name = "", append = false, wrap?: string, hash = "", table = false): { from: number; to: number; insert: string } {
+  const r = resultsAt(text, src.end), tbl = table && (!append || !r || r.empty || /^\s*\|/.test(r.body));
+  const colon = (t: string) => t.split("\n").map((l) => (tbl ? src.indent + l : l ? `${src.indent}: ${l}` : `${src.indent}:`)).join("\n");
   const body = output.replace(/\n+$/, ""), lns = body ? "\n" + colon(body) : "", tag = hash ? `[${hash}]` : "";
   let res = `${src.indent}#+RESULTS${tag}:${name ? " " + name : ""}` + lns;
   const w = wrap === undefined || append ? null : /^(\w+)\s*(.*)$/.exec(wrap.trim() || "results");
   if (w) res = `${src.indent}#+RESULTS${tag}:${name ? " " + name : ""}\n${src.indent}#+begin_${w[1]}${w[2] ? " " + w[2] : ""}` + (body ? "\n" + body.split("\n").map((l) => src.indent + l.replace(/^(\s*)(?=\*|#\+)/, "$1,")).join("\n") : "") + `\n${src.indent}#+end_${w[1]}`;
-  const r = resultsAt(text, src.end);
   if (r && append) {
     const head = hash ? r.head.replace(/#\+RESULTS(\[[^\]]*\])?:/i, `#+RESULTS${tag}:`) : r.head, hl = r.from + r.head.length;
-    if (r.colon || r.empty) return head === r.head ? { from: r.to, to: r.to, insert: lns } : { from: r.from, to: r.to, insert: head + text.slice(hl, r.to) + lns };
+    if (r.colon || r.empty || tbl) return head === r.head ? { from: r.to, to: r.to, insert: lns } : { from: r.from, to: r.to, insert: head + text.slice(hl, r.to) + lns };
     return { from: r.from, to: r.to, insert: head + "\n" + colon(r.body) + lns };
   }
   return r ? { from: r.from, to: r.to, insert: res } : { from: src.end, to: src.end, insert: "\n\n" + res };
@@ -161,6 +163,25 @@ export function resultsMode(args: Record<string, string>): "replace" | "silent" 
   return (["silent", "none", "append"] as const).find((m) => w.includes(m)) ?? "replace";
 }
 
+/** `:results table` (any order with the other `:results` words): the output is written as an org table (`tableOutput`). */
+export const resultsTable = (args: Record<string, string>) => (args.results ?? "").toLowerCase().split(/\s+/).includes("table");
+
+/** OUTPUT as an aligned org table for table mode, else null (written as `: ` lines): `|` lines as they are, or a JSON
+ *  array (python's / node's value under table mode, see `valueCode`) as rows, a flat array as one row; ragged rows are
+ *  padded, `null` is an empty cell, `|` in a cell becomes `\vert`. HEADER (split off a table `:var` by `tableInput`)
+ *  goes on top with a rule under it. An empty array is an empty table. */
+export function tableOutput(output: string, header?: string): string | null {
+  const ls = output.replace(/\n+$/, "").split("\n"), top = header ? [header, "|-"] : [];
+  if (ls[0] && ls.every((l) => /^\s*\|/.test(l))) return align([...top, ...ls.map((l) => l.trim())]).join("\n");
+  let v: unknown;
+  try { v = JSON.parse(output); } catch { return null; }
+  if (!Array.isArray(v)) return null;
+  if (!v.length) return header ? align(top).join("\n") : "";
+  const cell = (c: unknown) => (c == null ? "" : typeof c === "string" ? c : JSON.stringify(c)).replace(/\s*\n\s*/g, " ").replace(/\|/g, "\\vert");
+  const rows: unknown[][] = v.every(Array.isArray) ? v : [v], n = Math.max(...rows.map((r) => r.length), header ? cells(header)!.length : 0);
+  return align([...top, ...rows.map((r) => "| " + Array.from({ length: n }, (_, i) => cell(r[i])).join(" | ") + " |")]).join("\n");
+}
+
 /** `name=value` pairs of a `:var` header argument or `#+CALL:` argument list (`x=totals, y="a b"`), values as written. */
 export const parseVars = (spec: string): [string, string][] =>
   [...spec.matchAll(/([^\s=,()]+)\s*=\s*("[^"]*"|[^\s,()]+)/g)].map((m) => [m[1], m[2]]);
@@ -211,8 +232,12 @@ export function callAt(text: string, pos: number): Call | null {
 }
 
 /** A run Ctrl+Enter does: block SRC with shell variables VARS, its results written under AT (the block, or the
- *  `#+CALL:` line) as `#+RESULTS: NAME` (unnamed when NAME is ""). CODE: SRC's code, `:noweb` references expanded. */
-export type Job = { src: Src; code: string; vars: Var[]; at: Pick<Src, "indent" | "end">; name: string };
+ *  `#+CALL:` line) as `#+RESULTS: NAME` (unnamed when NAME is ""). CODE: SRC's code, `:noweb` references expanded.
+ *  HEADER: the header row `tableInput` split off the first table `:var`, put back on a table result (org's default). */
+export type Job = { src: Src; code: string; vars: Var[]; at: Pick<Src, "indent" | "end">; name: string; header?: string };
+
+/** The header of the first table among VARS (undefined: none, or that table had none). */
+const headerOf = (vars: Var[]) => vars.find(([, v, k, h]) => k === "ref" && (h != null || tableRows(v)))?.[3];
 
 /** A over B: B's keys win, except `:var`s, which are joined (A's first). */
 const mergeArgs = (a: Record<string, string>, b: Record<string, string>) =>
@@ -374,7 +399,7 @@ export function resolveVars(text: string, pairs: [string, string][], stack: stri
     if (n.result != null) { const t = tableInput(n.result, args); vars.push(t.header == null ? [k, t.text, "ref"] : [k, t.text, "ref", t.header]); continue; }
     const d = resolveVars(text, blockVars(text, n.src!, note), [...stack, v], note, blockArgs(text, n.src!, note)), c = expandNoweb(text, n.src!, "run", note);
     if ("error" in c) return c;
-    return "vars" in d ? { need: { src: n.src!, code: c.code, vars: d.vars, at: n.src!, name: v } } : d;
+    return "vars" in d ? { need: { src: n.src!, code: c.code, vars: d.vars, at: n.src!, name: v, header: headerOf(d.vars) } } : d;
   }
   return { vars };
 }
@@ -390,7 +415,7 @@ export function babelJob(text: string, pos: number): Job | { need: Job } | { err
   for (const [k, v] of call?.args ?? []) pairs.set(k, v);
   const r = resolveVars(text, [...pairs], name ? [name] : [], note, blockArgs(text, src, note)), c = expandNoweb(text, src, "run", note);
   if ("error" in c) return c;
-  return "vars" in r ? { src, code: c.code, vars: r.vars, at: call ?? src, name: here ? name : "" } : r;
+  return "vars" in r ? { src, code: c.code, vars: r.vars, at: call ?? src, name: here ? name : "", header: headerOf(r.vars) } : r;
 }
 
 /** VARS as `sh` assignments to put before a block's code, each value single-quoted (`'` as `'\''`), so `$()`,
@@ -425,8 +450,9 @@ export function varsFor(lang: string, vars: [string, string, string?, string?][]
  *  printed (nothing for `None` / `undefined`), so `return 6*7` gives 42. `:results output` (RESULTS: the `:results`
  *  words), other languages and python with `from x import *` (not allowed in a function) run CODE as it is. Python
  *  lines are indented 4 spaces, those inside triple-quoted strings too (as in ob-python). VARS (`varsFor`) go before the
- *  code, inside the python function so a `:var` can be reassigned. */
-export function valueCode(lang: string, code: string, results = "", vars = ""): string {
+ *  code, inside the python function so a `:var` can be reassigned. TABLE (table mode): a list / array value is printed
+ *  as JSON (python's `json.dumps`, node's `JSON.stringify`) for `tableOutput`. */
+export function valueCode(lang: string, code: string, results = "", vars = "", table = false): string {
   const l = lang.toLowerCase(), py = /^python3?$/.test(l);
   // `from __future__` lines must come first in the file, ahead of the vars and any wrapper
   const fut: string[] = [], rest = py ? (vars + code).split("\n").filter((s) => !/^from\s+__future__\s+import\b/.test(s) || !fut.push(s)).join("\n") : "";
@@ -434,7 +460,7 @@ export function valueCode(lang: string, code: string, results = "", vars = ""): 
   if (results.toLowerCase().split(/\s+/).includes("output")) return py ? head + rest : vars + code;
   // vars go inside the function, so reassigning one doesn't make it a local read before assignment
   if (py && !/^\s*from\s+\S+\s+import\s+\*/m.test(code))
-    return `${head}def __margin_main():\n${rest.split("\n").map((s) => "    " + s).join("\n")}\n    pass\n__r = __margin_main()\nif __r is not None: print(__r)\n`;
-  if (/^(js|javascript|node)$/.test(l)) return `${vars}const __r = (function () {\n${code}\n})();\nif (__r !== undefined) console.log(__r);\n`;
+    return `${head}def __margin_main():\n${rest.split("\n").map((s) => "    " + s).join("\n")}\n    pass\n__r = __margin_main()\nif __r is not None: print(${table ? "__import__('json').dumps(__r, default=str) if isinstance(__r, (list, tuple)) else __r" : "__r"})\n`;
+  if (/^(js|javascript|node)$/.test(l)) return `${vars}const __r = (function () {\n${code}\n})();\nif (__r !== undefined) console.log(${table ? "Array.isArray(__r) ? JSON.stringify(__r) : __r" : "__r"});\n`;
   return py ? head + rest : vars + code;
 }

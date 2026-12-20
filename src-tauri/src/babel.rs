@@ -398,6 +398,8 @@ mod exports_tests {
         assert_eq!(apply_exports(t), "#+begin_src sh :exports code\nx\n#+end_src\n|a|\n");
         let t = "#+begin_src sh :exports code\nx\n#+end_src\n#+RESULTS:\n#+begin_quote\na\n#+end_quote\nz\n";
         assert_eq!(apply_exports(t), "#+begin_src sh :exports code\nx\n#+end_src\nz\n", "a :wrap result is dropped too");
+        let t = "#+begin_src python :results table :exports code\nx\n#+end_src\n\n#+RESULTS:\n| n | v |\n|---+---|\n| a | 1 |\nz\n";
+        assert_eq!(apply_exports(t), "#+begin_src python :results table :exports code\nx\n#+end_src\n\nz\n", "a :results table result is dropped");
         let t = "#+begin_src sh :exports code\nx\n#+end_src\n#+RESULTS:\n:results:\na\n:end:\nz\n";
         assert_eq!(apply_exports(t), "#+begin_src sh :exports code\nx\n#+end_src\nz\n");
         assert_eq!(apply_exports("#+begin_src sh :exports results\nx\n#+end_src\nz\n"), "z\n");

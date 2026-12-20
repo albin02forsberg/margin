@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { srcAt, srcBlocks, resultsChange, diagramKey, headerArgs, tangleFiles, parseVars, named, callAt, babelJob, tableInput, shellVars, varsFor, valueCode, blockArgs, fileArgs, expandNoweb, resultsMode, resultsStatus, resultsAt, cacheKey, type Tangled } from "./babel.ts";
+import { srcAt, srcBlocks, resultsChange, diagramKey, headerArgs, tangleFiles, parseVars, named, callAt, babelJob, tableInput, shellVars, varsFor, valueCode, blockArgs, fileArgs, expandNoweb, resultsMode, resultsStatus, resultsAt, cacheKey, tableOutput, resultsTable, type Tangled } from "./babel.ts";
 import { execFileSync } from "node:child_process";
 
 test("headerArgs reads :key value pairs, quoted values and bare keys", () => {
@@ -543,4 +543,48 @@ test("babelJob hands a :var table to the block without its header, per the block
   const job = (a: string) => { const d = doc(a), j = babelJob(d, d.indexOf("x\n#+end") ); return j as any; };
   assert.deepEqual(job("").vars, [["x", "| 1 |", "ref", "| n |"]]);
   assert.deepEqual(job(" :colnames no").vars, [["x", "| n |\n| 1 |", "ref"]]);
+});
+
+test("tableOutput: | lines, JSON rows, header re-added, ragged rows, cells with |, fallbacks", () => {
+  assert.equal(tableOutput("|a|1|\n|bb|22|\n"), "| a  |  1 |\n| bb | 22 |");
+  assert.equal(tableOutput('[["a", 1], ["b", null]]\n', "| n | v |"), "| n | v |\n|---+---|\n| a | 1 |\n| b |   |");
+  assert.equal(tableOutput("[[1], [2, 3]]"), "| 1 |   |\n| 2 | 3 |", "ragged rows are padded");
+  assert.equal(tableOutput('["x|y", "a\\nb"]'), "| x\\verty | a b |", "a flat list is one row");
+  assert.equal(tableOutput("[]"), "");
+  assert.equal(tableOutput("[]", "| h |"), "| h |\n|---|");
+  assert.equal(tableOutput("[1]", "| a | b |"), "| a | b |\n|---+---|\n| 1 |   |", "as wide as the header");
+  for (const o of ["hello", '{"a": 1}', "42", "", "| a |\nb"]) assert.equal(tableOutput(o), null, o);
+  assert.equal(resultsTable({ results: "value table append" }), true);
+  assert.equal(resultsTable({ results: "append" }), false);
+  assert.equal(resultsMode({ results: "table append" }), "append", ":results table append still appends");
+});
+
+test("resultsChange writes a table result unprefixed, replaces it on re-run and appends rows", () => {
+  const apply = (t: string, o: string, append = false) => ((c) => t.slice(0, c.from) + c.insert + t.slice(c.to))(resultsChange(t, srcBlocks(t)[0], o, "", append, undefined, "", true));
+  const t = "  #+begin_src python\n  x\n  #+end_src";
+  const a = apply(t, "| a | 1 |");
+  assert.equal(a, t + "\n\n  #+RESULTS:\n  | a | 1 |");
+  assert.equal(apply(a + "\nafter", "| b |"), t + "\n\n  #+RESULTS:\n  | b |\nafter");
+  assert.equal(apply(a, "| c | 2 |", true), a + "\n  | c | 2 |");
+  assert.equal(named(apply(a, "| c | 2 |", true).replace("#+RESULTS:", "#+RESULTS: r"), "r")?.result, "| a | 1 |\n| c | 2 |");
+  assert.equal(apply(t + "\n#+RESULTS:\n: old", "| c |", true), t + "\n#+RESULTS:\n: old\n  : | c |", "appended to `: ` lines it stays `: ` lines");
+});
+
+test("babelJob carries a :var table's stripped header; valueCode prints python and node lists as JSON in table mode", () => {
+  const doc = (a: string) => `#+NAME: t\n#+RESULTS: t\n| n |\n|---|\n| 1 |\n\n#+begin_src python :var x=t${a}\nx\n#+end_src\n`;
+  const job = (a: string) => { const d = doc(a); return babelJob(d, d.indexOf("x\n#+end")) as any; };
+  assert.equal(job("").header, "| n |");
+  assert.equal(job(" :colnames no").header, undefined);
+  assert.equal(job(' :var y="s"').header, "| n |");
+  const has = (b: string) => { try { execFileSync(b, ["--version"], { stdio: "ignore" }); return true; } catch { return false; } };
+  const run = (bin: string, lang: string, code: string, table = true) => execFileSync(bin, [lang === "python" ? "-c" : "-e", valueCode(lang, code, "", "", table)]).toString();
+  if (has("python3")) {
+    assert.equal(tableOutput(run("python3", "python", "return [('a', 1), ['b', None]]"), "| k | v |"), "| k | v |\n|---+---|\n| a | 1 |\n| b |   |");
+    assert.equal(run("python3", "python", "return 'hi'"), "hi\n");
+    assert.equal(run("python3", "python", "return [1]", false), "[1]\n");
+  }
+  if (has("node")) {
+    assert.equal(tableOutput(run("node", "node", "return [['a', 1], ['b|c']]")), "| a       | 1 |\n| b\\vertc |   |");
+    assert.equal(run("node", "node", "return 'hi'"), "hi\n");
+  }
 });
