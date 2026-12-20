@@ -301,12 +301,17 @@ test("babelJob resolves :var from results, runs a missing dependency first and a
   assert.equal(babelJob(nb, at("| a")), null);
 });
 
-test("babelJob reports unknown names, cycles and deep dependencies without running anything", () => {
+test("babelJob reports unknown names, cycles and dependency chains without running anything", () => {
   const blk = (name: string, vars: string, res = "") => `#+NAME: ${name}\n#+begin_src sh :var ${vars}\necho\n#+end_src\n${res}\n`;
   assert.deepEqual(babelJob(blk("a", "x=ghost"), 20), { error: ":var x=ghost: no #+NAME: ghost in this note; nothing ran." });
   assert.deepEqual(babelJob(blk("a", "x=a", "#+RESULTS: a\n: 1"), 20), { error: ":var x=a is a cycle (a → a); nothing ran." });
   assert.deepEqual(babelJob(blk("a", "x=b") + blk("b", "y=a"), 20), { error: ":var y=a is a cycle (a → b → a); nothing ran." });
-  assert.deepEqual(babelJob(blk("a", "x=b") + blk("b", "y=c") + blk("c", "z=1"), 20), { error: "“c” has no results yet: run it first (dependencies run one level deep)." });
+  const need = (j: unknown) => (j as { need: { name: string } }).need.name;
+  const c = blk("c", "z=1"), b = blk("b", "y=c"), a = blk("a", "x=b");
+  assert.equal(need(babelJob(a + b + c, 20)), "c");
+  assert.equal(need(babelJob(a + b + c.replace("\n\n", "\n#+RESULTS: c\n: 1\n\n"), 20)), "b");
+  assert.equal(need(babelJob("#+CALL: a()\n" + a + b + c, 3)), "c");
+  assert.deepEqual(babelJob(blk("a", "x=b") + blk("b", "y=c") + blk("c", "z=a"), 20), { error: ":var z=a is a cycle (a → b → c → a); nothing ran." });
   assert.deepEqual(babelJob(blk("a", "1x=2"), 20), { error: ":var 1x: not a shell variable name." });
 });
 
