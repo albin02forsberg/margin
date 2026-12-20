@@ -63,6 +63,7 @@ test("src languages and header arguments babel.ts reads", () => {
   assert.deepEqual(labels("#+begin_src sh :results "), ["silent", "none", "append"]);
   assert.equal(pick("#+BEGIN_SRC sh :noweb ye", "yes"), "#+BEGIN_SRC sh :noweb yes|");
   assert.ok(labels("#+begin_src sh :dir ") == null);
+  assert.deepEqual(labels("#+begin_src sh :eval "), ["no", "never", "query", "yes"]);
   assert.ok(labels("#+begin_src sh :results silent :")!.includes("dir"));
   for (const k of labels("#+begin_src sh :")!) assert.ok(k in headerArgs(`#+begin_src sh :${k} x`), k);
 });

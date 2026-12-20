@@ -325,6 +325,13 @@ export function blockArgs(text: string, src: Src, note = noteArgs(text)): Record
   return [file[""] ?? {}, file[lang] ?? {}, ...sub, ...hs.map(headerArgs), headerArgs(text.slice(src.from).split("\n", 1)[0])].reduce(mergeArgs);
 }
 
+/** What `:eval` in ARGS (see `blockArgs`) allows when running: `no` (also `never`) never runs, `query` always asks,
+ *  anything else runs (the `-export` values only matter when exporting, which runs nothing). */
+export function evalMode(args: Record<string, string>): "yes" | "no" | "query" {
+  const v = (args.eval ?? "").trim().toLowerCase();
+  return v === "no" || v === "never" ? "no" : v === "query" ? "query" : "yes";
+}
+
 /** SRC's `:var` pairs (from all the places `blockArgs` reads). */
 const blockVars = (text: string, src: Src, note = noteArgs(text)) => parseVars(blockArgs(text, src, note).var ?? "");
 
