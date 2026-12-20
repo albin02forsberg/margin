@@ -208,16 +208,33 @@ pub fn apply_exports(text: &str) -> String {
     if !text.to_lowercase().contains(":exports") {
         return text.to_string();
     }
-    // Per language ("" for all), the property lines' `:exports`, as `fileArgs` in babel.ts: `header-args+` appends.
-    let mut raw: HashMap<String, String> = HashMap::new();
-    for c in PROP.captures_iter(text) {
-        let (k, v) = (c.get(1).map_or("", |m| m.as_str()).to_lowercase(), c.get(3).map_or("", |m| m.as_str()));
-        let r = raw.entry(k).or_default();
-        *r = if c.get(2).is_some() { format!("{r} {v}") } else { v.to_string() };
-    }
-    let file: HashMap<String, Option<String>> = raw.into_iter().map(|(k, v)| (k, exports_arg(&v))).collect();
     let ls: Vec<&str> = text.split_inclusive('\n').collect();
     let low = |k: usize| ls[k].trim().to_lowercase();
+    // Per language ("" for all), the property lines' `:exports`, as `fileArgs` in babel.ts: `header-args+` appends,
+    // and lines inside a closed block (any kind, quote too) are text, not properties. The end line is found as
+    // below; kinds without one are remembered so the scan stays linear, and the lines after them still count.
+    let mut raw: HashMap<String, String> = HashMap::new();
+    let mut open = std::collections::HashSet::new();
+    let mut i = 0;
+    while i < ls.len() {
+        let t = low(i);
+        if let Some(kind) = t.strip_prefix("#+begin_").map(|r| r.split(|c: char| !(c.is_alphanumeric() || c == '_')).next().unwrap_or("").to_string()) {
+            if !open.contains(&kind) {
+                if let Some(j) = (i + 1..ls.len()).find(|&k| low(k) == format!("#+end_{kind}")) {
+                    i = j + 1;
+                    continue;
+                }
+                open.insert(kind);
+            }
+        }
+        if let Some(c) = PROP.captures(ls[i]) {
+            let (k, v) = (c.get(1).map_or("", |m| m.as_str()).to_lowercase(), c.get(3).map_or("", |m| m.as_str()));
+            let r = raw.entry(k).or_default();
+            *r = if c.get(2).is_some() { format!("{r} {v}") } else { v.to_string() };
+        }
+        i += 1;
+    }
+    let file: HashMap<String, Option<String>> = raw.into_iter().map(|(k, v)| (k, exports_arg(&v))).collect();
     let level = |k: usize| Some(ls[k].bytes().take_while(|&b| b == b'*').count()).filter(|&n| n > 0 && ls[k][n..].chars().next().is_none_or(char::is_whitespace));
     // A heading's drawer `:exports` by language, as `headingArgs` in babel.ts: the drawer comes right under the
     // heading or after its planning line, and needs its `:END:` before the next heading.
@@ -403,6 +420,22 @@ mod exports_tests {
         assert_eq!(apply_exports(&format!("{p}{}", BLOCK.replace("{}", ""))), format!("{p}\n\nafter\n"), "an append keeps the earlier :exports");
         let p = "#+PROPERTY: header-args+ :exports none\n#+PROPERTY: header-args :dir x\n";
         assert_eq!(apply_exports(&format!("{p}{}", BLOCK.replace("{}", ""))), format!("{p}{}", BLOCK.replace("{}", "")), "a plain line resets");
+    }
+
+    #[test]
+    fn property_in_a_block_is_text() {
+        let b = BLOCK.replace("{}", "");
+        let p = "#+PROPERTY: header-args :exports none\n";
+        for (k, e) in [("example", "example"), ("quote", "quote"), ("src sh", "src")] {
+            let t = format!("#+begin_{k}\n{p}#+end_{e}\n{b}");
+            assert_eq!(apply_exports(&t), t, "{k}");
+        }
+        let t = format!("#+begin_example\n#+begin_quote\n{p}#+end_quote\n{p}#+end_example\n{b}");
+        assert_eq!(apply_exports(&t), t, "nested");
+        let t = format!("#+BEGIN_example\n{p}#+END_EXAMPLE\n{p}{b}");
+        assert_eq!(apply_exports(&t), format!("#+BEGIN_example\n{p}#+END_EXAMPLE\n{p}\n\nafter\n"), "after the block it applies");
+        let t = format!("{b}#+begin_example\n{p}");
+        assert_eq!(apply_exports(&t), format!("\n\nafter\n#+begin_example\n{p}"), "unclosed begin does not hide it");
     }
 
     #[test]
