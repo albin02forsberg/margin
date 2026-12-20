@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { srcAt, srcBlocks, resultsChange, diagramKey, headerArgs, tangleFiles, parseVars, named, callAt, babelJob, tableInput, shellVars, varsFor, valueCode, blockArgs, fileArgs, expandNoweb, resultsMode, evalMode, wrapCode, resultsStatus, resultsAt, cacheKey, tableOutput, resultsTable, type Tangled } from "./babel.ts";
+import { srcAt, srcBlocks, resultsChange, diagramKey, headerArgs, tangleFiles, parseVars, named, callAt, babelJob, tableInput, shellVars, varsFor, valueCode, blockArgs, fileArgs, expandNoweb, resultsMode, evalMode, wrapCode, resultsStatus, resultsAt, cacheKey, tableOutput, resultsTable, runOrder, type Tangled } from "./babel.ts";
 import { execFileSync } from "node:child_process";
 
 test("headerArgs reads :key value pairs, quoted values and bare keys", () => {
@@ -610,4 +610,20 @@ test("wrapCode puts :prologue and :epilogue around the code, not into tangling",
   const t = tangleFiles(doc, "n.org");
   assert.ok(Array.isArray(t) && !t[0].content.includes("set -e"));
 
+});
+
+test("runOrder lists the blocks a batch runs in order, skipping mermaid and :wrap src results, stable as results are written", () => {
+  const t = "* A\n#+begin_src sh\necho 1\n#+end_src\n\n#+begin_src mermaid\ngraph TD\n#+end_src\n* B\n  #+begin_src sh :wrap src sh\n  echo 2\n  #+end_src\n";
+  const at = (x: string) => runOrder(x).map((p) => srcBlocks(x).find((s) => s.from === p)!.code);
+  assert.deepEqual(at(t), ["echo 1", "  echo 2"]);
+  assert.deepEqual(runOrder(""), []);
+  // Results written under each block, the second one as a src block of its own: same entries, same order.
+  let x = t;
+  for (const k of [1, 0]) {
+    const s = srcBlocks(x).find((b) => b.from === runOrder(x)[k])!;
+    const c = resultsChange(x, s, "out", "", false, k ? "src sh" : undefined);
+    x = x.slice(0, c.from) + c.insert + x.slice(c.to);
+  }
+  assert.equal(srcBlocks(x).length, 4, "the :wrap src result is a block");
+  assert.deepEqual(at(x), ["echo 1", "  echo 2"]);
 });
