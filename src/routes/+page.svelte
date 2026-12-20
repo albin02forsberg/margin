@@ -14,7 +14,7 @@
   import type { ChangeSet, ChangeSpec, EditorState } from "@codemirror/state";
   import * as ed from "$lib/editor";
   import { linkFor, asUrl, asWebUrl } from "$lib/weblink";
-  import { babelJob, resultsAt, cacheKey, resultsChange, resultsMode, resultsStatus, blockArgs, varsFor, valueCode, tangleFiles } from "$lib/babel";
+  import { babelJob, resultsAt, cacheKey, resultsChange, resultsMode, resultsTable, tableOutput, resultsStatus, blockArgs, varsFor, valueCode, tangleFiles } from "$lib/babel";
   import { svgs } from "$lib/diagram";
   import { accepted, changeLabel, hitKey, type Hit as ReplaceHit } from "$lib/replace";
   import { affectsBibKeywords, bibKeywords, citeText, type BibEntry } from "$lib/cite";
@@ -1680,7 +1680,8 @@
         if (!((cfg.config.babel_languages ?? []) as string[]).some((l) => l.trim().toLowerCase() === lang))
           return flash(`${src.lang ? `${src.lang} blocks` : "Blocks without a language"} don't run: list ${lang || "sh"} under “Run code blocks” in Settings (Space f c).`);
         const args = blockArgs(view.state.doc.toString(), src), dir = args.dir?.trim() ?? "";
-        const key = `${path}\n${lang}\n${dir}\n${run.code}`, code = valueCode(src.lang, run.code, args.results, varsFor(src.lang, run.vars)); // :noweb expanded, so an edited <<ref>> asks again
+        const table = resultsTable(args) || run.header != null; // :results table, or a :var table's header to put back
+        const key = `${path}\n${lang}\n${dir}\n${run.code}`, code = valueCode(src.lang, run.code, args.results, varsFor(src.lang, run.vars), table); // :noweb expanded, so an edited <<ref>> asks again
         // :cache yes (not on a #+CALL: line, nor :results silent / none, which keep no results): unchanged → no run.
         const cache = args.cache?.trim().toLowerCase() === "yes" && run.at === src && (dep || !["silent", "none"].includes(resultsMode(args)));
         const old = cache ? resultsAt(view.state.doc.toString(), src.end)?.hash : undefined, hash = cache ? await cacheKey(run.code, run.vars, args) : "";
@@ -1702,7 +1703,8 @@
         if (mode === "silent" || mode === "none") {
           return flash(resultsStatus(mode, r.exit, r.output));
         }
-        view.dispatch({ changes: resultsChange(view.state.doc.toString(), now.at, r.output, now.name, mode === "append", blockArgs(view.state.doc.toString(), now.src).wrap, r.exit === 0 ? hash : "") });
+        const t = table && r.exit === 0 ? tableOutput(r.output, now.header) : null; // anything else stays `: ` lines
+        view.dispatch({ changes: resultsChange(view.state.doc.toString(), now.at, t ?? r.output, now.name, mode === "append", blockArgs(view.state.doc.toString(), now.src).wrap, r.exit === 0 ? hash : "", t != null) });
         if (r.exit !== 0) return flash(`⚠ ${dep ? `“${run.name}”` : "The block"} ${r.exit == null ? "was stopped" : `exited with ${r.exit}`}.`);
         flash("Ran the block.");
       }
