@@ -401,6 +401,11 @@ mod exports_tests {
         let t = "#+begin_src sh :exports code\nx\n#+end_src\n#+RESULTS:\n:results:\na\n:end:\nz\n";
         assert_eq!(apply_exports(t), "#+begin_src sh :exports code\nx\n#+end_src\nz\n");
         assert_eq!(apply_exports("#+begin_src sh :exports results\nx\n#+end_src\nz\n"), "z\n");
+        // :cache yes results carry a hash (#1571): same as plain ones.
+        let t = "#+begin_src sh :cache yes :exports code\nx\n#+end_src\n#+RESULTS[ab12]:\n: a\nz\n";
+        assert_eq!(apply_exports(t), "#+begin_src sh :cache yes :exports code\nx\n#+end_src\nz\n");
+        let t = "#+begin_src sh :cache yes :exports results\nx\n#+end_src\n#+RESULTS[ab12]:\n: a\nz\n";
+        assert_eq!(apply_exports(t), "#+RESULTS[ab12]:\n: a\nz\n");
     }
 
     #[test]

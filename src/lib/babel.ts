@@ -65,15 +65,25 @@ function resultBody(ls: Line[], i: number, j: number): string {
   return dedent(b).map((l) => l.replace(/^(\s*),(?=\*|#\+)/, "$1")).join("\n");
 }
 
-/** The `#+RESULTS:` line (and its result) right after the line ending at END, blank lines skipped, else null. */
-function resultsAt(text: string, end: number): { from: number; to: number; body: string; head: string; colon: boolean; empty: boolean } | null {
+/** The `#+RESULTS:` line (and its result) right after the line ending at END, blank lines skipped, else null.
+ *  HASH: the `[hash]` of org's `:cache` form `#+RESULTS[hash]:`, "" when none. */
+export function resultsAt(text: string, end: number): { from: number; to: number; body: string; head: string; hash: string; colon: boolean; empty: boolean } | null {
   if (end >= text.length) return null;
   const base = end + 1, ls = lines(text.slice(base));
   let i = 0;
   while (i < ls.length && !ls[i].text.trim()) i++;
-  if (i === ls.length || !RESULTS.test(ls[i].text)) return null;
+  const h = i < ls.length ? RESULTS.exec(ls[i].text) : null;
+  if (!h) return null;
   const j = resultEnd(ls, i + 1);
-  return { from: base + ls[i].from, to: base + ls[j - 1].to, body: resultBody(ls, i + 1, j), head: ls[i].text, colon: j > i + 1 && /^\s*:( |$)/.test(ls[i + 1].text), empty: j === i + 1 };
+  return { from: base + ls[i].from, to: base + ls[j - 1].to, body: resultBody(ls, i + 1, j), head: ls[i].text, hash: h[1]?.slice(1, -1) ?? "", colon: j > i + 1 && /^\s*:( |$)/.test(ls[i + 1].text), empty: j === i + 1 };
+}
+
+/** `:cache yes`'s key for a run: SHA-1 (hex) of the expanded CODE, the resolved VARS and the header ARGS but `:cache`.
+ *  Not Emacs' hash, only a stable one: a hash Emacs wrote misses once and is rewritten. */
+export async function cacheKey(code: string, vars: Var[], args: Record<string, string>): Promise<string> {
+  const a = Object.entries(args).filter(([k]) => k !== "cache").sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0));
+  const d = await crypto.subtle.digest("SHA-1", new TextEncoder().encode(JSON.stringify([code, vars, a])));
+  return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
 /** The edit that puts OUTPUT under block SRC (or a `#+CALL:` line) as `#+RESULTS:` + `: ` lines (org's verbatim
@@ -82,15 +92,20 @@ function resultsAt(text: string, end: number): { from: number; to: number; body:
  *  lines after an existing result instead of replacing it; a result that is not `: ` lines (drawer, table, block) is
  *  first turned into `: ` lines (a drawer already holding `: ` lines becomes `: : x`) so the order is kept.
  *  WRAP (`:wrap quote`, bare `:wrap` is `results`; undefined for none) puts the output in `#+begin_quote … #+end_quote`
- *  instead, lines starting with `*` or `#+` comma-escaped (undone when read back); ignored when appending. */
-export function resultsChange(text: string, src: Pick<Src, "indent" | "end">, output: string, name = "", append = false, wrap?: string): { from: number; to: number; insert: string } {
+ *  instead, lines starting with `*` or `#+` comma-escaped (undone when read back); ignored when appending.
+ *  HASH (`:cache yes`) writes `#+RESULTS[hash]:`; on append it replaces the old head's hash. */
+export function resultsChange(text: string, src: Pick<Src, "indent" | "end">, output: string, name = "", append = false, wrap?: string, hash = ""): { from: number; to: number; insert: string } {
   const colon = (t: string) => t.split("\n").map((l) => (l ? `${src.indent}: ${l}` : `${src.indent}:`)).join("\n");
-  const body = output.replace(/\n+$/, ""), lns = body ? "\n" + colon(body) : "";
-  let res = `${src.indent}#+RESULTS:${name ? " " + name : ""}` + lns;
+  const body = output.replace(/\n+$/, ""), lns = body ? "\n" + colon(body) : "", tag = hash ? `[${hash}]` : "";
+  let res = `${src.indent}#+RESULTS${tag}:${name ? " " + name : ""}` + lns;
   const w = wrap === undefined || append ? null : /^(\w+)\s*(.*)$/.exec(wrap.trim() || "results");
-  if (w) res = `${src.indent}#+RESULTS:${name ? " " + name : ""}\n${src.indent}#+begin_${w[1]}${w[2] ? " " + w[2] : ""}` + (body ? "\n" + body.split("\n").map((l) => src.indent + l.replace(/^(\s*)(?=\*|#\+)/, "$1,")).join("\n") : "") + `\n${src.indent}#+end_${w[1]}`;
+  if (w) res = `${src.indent}#+RESULTS${tag}:${name ? " " + name : ""}\n${src.indent}#+begin_${w[1]}${w[2] ? " " + w[2] : ""}` + (body ? "\n" + body.split("\n").map((l) => src.indent + l.replace(/^(\s*)(?=\*|#\+)/, "$1,")).join("\n") : "") + `\n${src.indent}#+end_${w[1]}`;
   const r = resultsAt(text, src.end);
-  if (r && append) return r.colon || r.empty ? { from: r.to, to: r.to, insert: lns } : { from: r.from, to: r.to, insert: r.head + "\n" + colon(r.body) + lns };
+  if (r && append) {
+    const head = hash ? r.head.replace(/#\+RESULTS(\[[^\]]*\])?:/i, `#+RESULTS${tag}:`) : r.head, hl = r.from + r.head.length;
+    if (r.colon || r.empty) return head === r.head ? { from: r.to, to: r.to, insert: lns } : { from: r.from, to: r.to, insert: head + text.slice(hl, r.to) + lns };
+    return { from: r.from, to: r.to, insert: head + "\n" + colon(r.body) + lns };
+  }
   return r ? { from: r.from, to: r.to, insert: res } : { from: src.end, to: src.end, insert: "\n\n" + res };
 }
 
