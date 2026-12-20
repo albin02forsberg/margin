@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { srcAt, srcBlocks, resultsChange, diagramKey, headerArgs, tangleFiles, parseVars, named, callAt, babelJob, shellVars, varsFor, valueCode, blockArgs, fileArgs, expandNoweb, resultsMode, resultsStatus, resultsAt, cacheKey, type Tangled } from "./babel.ts";
+import { srcAt, srcBlocks, resultsChange, diagramKey, headerArgs, tangleFiles, parseVars, named, callAt, babelJob, tableInput, shellVars, varsFor, valueCode, blockArgs, fileArgs, expandNoweb, resultsMode, resultsStatus, resultsAt, cacheKey, type Tangled } from "./babel.ts";
 import { execFileSync } from "node:child_process";
 
 test("headerArgs reads :key value pairs, quoted values and bare keys", () => {
@@ -249,7 +249,7 @@ test("valueCode puts vars inside the python function, so a :var can be reassigne
 });
 
 test("varsFor writes numbers and table results as numbers and lists, as org does (sh keeps strings)", () => {
-  const tbl = "| name | n |\n|------+---|\n| it's \"q\" | 3 |\n| x | -1.5 |\n| 007 | |";
+  const tbl = "| name | n |\n| it's \"q\" | 3 |\n| x | -1.5 |\n| 007 | |";
   const vars: [string, string, string][] = [["k", "3", "num"], ["s", "3", "str"], ["r", "42", "ref"], ["t", tbl, "ref"], ["w", "| a |", "str"]];
   assert.equal(varsFor("python", vars), 'k = 3\ns = "3"\nr = 42\nt = [["name", "n"], ["it\'s \\"q\\"", 3], ["x", -1.5], ["007", ""]]\nw = "| a |"\n');
   assert.equal(varsFor("ruby", vars.slice(0, 4)), "k = 3\ns = '3'\nr = 42\nt = [['name', 'n'], ['it\\'s \"q\"', 3], ['x', -1.5], ['007', '']]\n");
@@ -523,4 +523,24 @@ test("resultsChange with :wrap puts the output in a begin/end block, escaped and
   assert.match(e, /\n,#\+end_quote\n,\* h\nok\n#\+end_quote$/);
   assert.equal(named(e, "n")?.result, "#+end_quote\n* h\nok", "escapes are undone when :var reads it");
   assert.equal(apply(q, "z", "quote", true), apply(q, "z", undefined, true), "append ignores wrap");
+});
+
+test("tableInput: header from a rule under row 1, :colnames, :rownames, :hlines", () => {
+  const t = "| n | v |\n|---+---|\n| a | 1 |\n| b | 2 |";
+  assert.deepEqual(tableInput(t, {}), { text: "| a | 1 |\n| b | 2 |", header: "| n | v |" });
+  assert.deepEqual(tableInput(t, { colnames: "no" }), { text: "| n | v |\n| a | 1 |\n| b | 2 |", header: undefined });
+  assert.deepEqual(tableInput("| a | 1 |\n| b | 2 |", { colnames: "yes" }), { text: "| b | 2 |", header: "| a | 1 |" });
+  assert.deepEqual(tableInput("| a | 1 |\n| b | 2 |", {}), { text: "| a | 1 |\n| b | 2 |", header: undefined });
+  assert.deepEqual(tableInput(t, { rownames: "yes" }), { text: "| 1 |\n| 2 |", header: "| v |" });
+  assert.equal(tableInput("| h |\n|---|\n| a |\n|---|\n| b |", { hlines: "yes" }).text, "| a |\n|---|\n| b |");
+  assert.equal(varsFor("python", [["t", "| a |\n|---|\n| b |", "ref"]]), 't = [["a"], "hline", ["b"]]\n');
+  assert.deepEqual(tableInput("| h |\n|---|", {}), { text: "", header: "| h |" });
+  assert.deepEqual(tableInput("plain", {}), { text: "plain" });
+});
+
+test("babelJob hands a :var table to the block without its header, per the block's :colnames", () => {
+  const doc = (a: string) => `#+NAME: t\n#+RESULTS: t\n| n |\n|---|\n| 1 |\n\n#+begin_src python :var x=t${a}\nx\n#+end_src\n`;
+  const job = (a: string) => { const d = doc(a), j = babelJob(d, d.indexOf("x\n#+end") ); return j as any; };
+  assert.deepEqual(job("").vars, [["x", "| 1 |", "ref", "| n |"]]);
+  assert.deepEqual(job(" :colnames no").vars, [["x", "| n |\n| 1 |", "ref"]]);
 });

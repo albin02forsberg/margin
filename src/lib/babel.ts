@@ -338,15 +338,30 @@ export function resultsStatus(mode: "silent" | "none", exit: number | null, outp
 }
 
 /** A resolved `:var`: name, value and what it was: a `"quoted"` string, a number or a named result (`ref`). */
-export type Var = [string, string, "str" | "num" | "ref"];
+export type Var = [string, string, "str" | "num" | "ref", string?];
 
 /** A number `varsFor` writes bare (no leading zeros: `007` stays text, and is no python literal). */
 const NUM = /^-?(0|[1-9]\d*)(\.\d+)?$/;
 
+/** A table result V as `:colnames` / `:rownames` / `:hlines` (ARGS) hand it to a block, as org does: by default (no
+ *  `:colnames`, or `nil`) a rule under the first row marks a header, which is split off, `yes` always splits off row 1,
+ *  `no` keeps it; `:rownames yes` drops the first column; `|-` rules go unless `:hlines yes`. Returns the table text
+ *  and the stripped header row (as text) for the caller to put back on output; non-tables come back as they are. */
+export function tableInput(v: string, args: Record<string, string>): { text: string; header?: string } {
+  const ls = v.split("\n").map((l) => l.trim());
+  if (!ls.length || !ls.every((l) => l.startsWith("|"))) return { text: v };
+  const cn = args.colnames ?? "nil", hdr = cn === "yes" || (cn !== "no" && ls[1]?.startsWith("|-")), head = hdr ? ls[0] : undefined;
+  let rest = hdr ? ls.slice(ls[1]?.startsWith("|-") ? 2 : 1) : ls;
+  if (args.hlines !== "yes") rest = rest.filter((l) => !l.startsWith("|-"));
+  const drop = (l: string) => (l.startsWith("|-") ? l : "|" + l.replace(/^\|/, "").split("|").slice(1).join("|"));
+  if (args.rownames === "yes") rest = rest.map(drop);
+  return { text: rest.join("\n"), header: head && (args.rownames === "yes" ? drop(head) : head) };
+}
+
 /** Values for `:var` PAIRS: `"quoted"` and numbers as written, any other value names a block's results (or a named
  *  result). A named block without results yet comes back as `need` (run it first; for a chain, the deepest one); STACK
  *  holds the names being resolved, so a reference back to one is a cycle. */
-export function resolveVars(text: string, pairs: [string, string][], stack: string[] = [], note = noteArgs(text)): { vars: Var[] } | { need: Job } | { error: string } {
+export function resolveVars(text: string, pairs: [string, string][], stack: string[] = [], note = noteArgs(text), args: Record<string, string> = {}): { vars: Var[] } | { need: Job } | { error: string } {
   const vars: Var[] = [];
   for (const [k, v] of pairs) {
     if (!/^[A-Za-z_]\w*$/.test(k)) return { error: `:var ${k}: not a shell variable name.` };
@@ -356,8 +371,8 @@ export function resolveVars(text: string, pairs: [string, string][], stack: stri
     if (stack.includes(v)) return { error: `:var ${k}=${v} is a cycle (${[...stack, v].join(" → ")}); nothing ran.` };
     const n = named(text, v);
     if (!n) return { error: `:var ${k}=${v}: no #+NAME: ${v} in this note; nothing ran.` };
-    if (n.result != null) { vars.push([k, n.result, "ref"]); continue; }
-    const d = resolveVars(text, blockVars(text, n.src!, note), [...stack, v], note), c = expandNoweb(text, n.src!, "run", note);
+    if (n.result != null) { const t = tableInput(n.result, args); vars.push(t.header == null ? [k, t.text, "ref"] : [k, t.text, "ref", t.header]); continue; }
+    const d = resolveVars(text, blockVars(text, n.src!, note), [...stack, v], note, blockArgs(text, n.src!, note)), c = expandNoweb(text, n.src!, "run", note);
     if ("error" in c) return c;
     return "vars" in d ? { need: { src: n.src!, code: c.code, vars: d.vars, at: n.src!, name: v } } : d;
   }
@@ -373,34 +388,34 @@ export function babelJob(text: string, pos: number): Job | { need: Job } | { err
   if (!src) return { error: `No code block named “${name}” in this note.` };
   const note = noteArgs(text), pairs = new Map(blockVars(text, src, note));
   for (const [k, v] of call?.args ?? []) pairs.set(k, v);
-  const r = resolveVars(text, [...pairs], name ? [name] : [], note), c = expandNoweb(text, src, "run", note);
+  const r = resolveVars(text, [...pairs], name ? [name] : [], note, blockArgs(text, src, note)), c = expandNoweb(text, src, "run", note);
   if ("error" in c) return c;
   return "vars" in r ? { src, code: c.code, vars: r.vars, at: call ?? src, name: here ? name : "" } : r;
 }
 
 /** VARS as `sh` assignments to put before a block's code, each value single-quoted (`'` as `'\''`), so `$()`,
  *  backquotes and quotes in a value stay text. */
-export const shellVars = (vars: [string, string, string?][]) => vars.map(([k, v]) => `${k}='${v.replace(/'/g, "'\\''")}'\n`).join("");
+export const shellVars = (vars: [string, string, string?, string?][]) => vars.map(([k, v]) => `${k}='${v.replace(/'/g, "'\\''")}'\n`).join("");
 
-/** The rows of an org table (every line starts with `|`; `|-` rules dropped, cells trimmed), else null. */
-function tableRows(v: string): string[][] | null {
+/** The rows of an org table (every line starts with `|`; cells trimmed, a `|-` rule is `null`: `tableInput` keeps it for `:hlines yes`), else null. */
+function tableRows(v: string): (string[] | null)[] | null {
   const ls = v.split("\n").map((l) => l.trim());
   if (!ls.every((l) => l.startsWith("|"))) return null;
-  return ls.filter((l) => !l.startsWith("|-")).map((l) => l.replace(/^\||\|$/g, "").split("|").map((c) => c.trim()));
+  return ls.map((l) => l.startsWith("|-") ? null : l.replace(/^\||\|$/g, "").split("|").map((c) => c.trim()));
 }
 
 /** `shellVars` for LANG: assignments in that language. Python and node take a JSON literal, ruby and perl a
  *  single-quoted one (`#{}` / `$x` stay text). As in org, a number (written, or a result like `: 42`) is a number and
  *  a table result a list of rows (perl: an array ref), numeric cells as numbers; the rest are strings, and sh keeps
  *  strings only. Perl's `$k` clashes with `use strict` and node's with a `const k` of the block's own. */
-export function varsFor(lang: string, vars: [string, string, string?][]): string {
+export function varsFor(lang: string, vars: [string, string, string?, string?][]): string {
   const l = lang.toLowerCase(), sq = (v: string) => `'${v.replace(/[\\']/g, "\\$&")}'`;
   const str = /^(python3?|js|javascript|node)$/.test(l) ? (v: string) => JSON.stringify(v) : l === "ruby" || l === "perl" ? sq : null;
   if (!str) return shellVars(vars);
   const cell = (c: string) => (NUM.test(c) ? c : str(c));
-  const lit = ([, v, kind]: [string, string, string?]) => {
+  const lit = ([, v, kind]: [string, string, string?, string?]) => {
     const rows = kind === "ref" ? tableRows(v) : null;
-    if (rows) return `[${rows.map((r) => `[${r.map(cell).join(", ")}]`).join(", ")}]`;
+    if (rows) return `[${rows.map((r) => r ? `[${r.map(cell).join(", ")}]` : str("hline")).join(", ")}]`;
     return kind === "num" || kind === "ref" ? cell(v) : str(v);
   };
   return vars.map((x) => (l === "perl" ? `$${x[0]} = ${lit(x)};\n` : `${x[0]} = ${lit(x)}\n`)).join("");
