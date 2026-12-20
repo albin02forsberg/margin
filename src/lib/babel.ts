@@ -37,12 +37,12 @@ export const diagramKey = (code: string) => code.split("\n").map((l) => l.trim()
 /** The src block around offset POS (its begin and end lines count), else null. */
 export const srcAt = (text: string, pos: number): Src | null => srcBlocks(text).find((s) => pos >= s.from && pos <= s.end) ?? null;
 
-/** Index after the existing result starting at line J: `: ` lines, a begin/end block, a `:RESULTS:` drawer,
+/** Index after the existing result starting at line J: `: ` lines, any begin/end block (`:wrap` makes them), a `:RESULTS:` drawer,
  *  `|` table lines or one file link. An unclosed block or drawer consumes nothing. */
 function resultEnd(ls: Line[], j: number): number {
   const t = ls[j]?.text ?? "";
   if (/^\s*:( |$)/.test(t)) { while (j < ls.length && /^\s*:( |$)/.test(ls[j].text)) j++; return j; }
-  const blk = /^\s*#\+begin_(example|src|export)\b/i.exec(t);
+  const blk = /^\s*#\+begin_(\w+)/i.exec(t);
   const close = blk ? new RegExp(`^\\s*#\\+end_${blk[1]}\\b`, "i") : /^\s*:RESULTS:\s*$/i.test(t) ? /^\s*:END:\s*$/i : null;
   if (close) { for (let k = j + 1; k < ls.length; k++) if (close.test(ls[k].text)) return k + 1; return j; }
   if (/^\s*\|/.test(t)) { while (j < ls.length && /^\s*\|/.test(ls[j].text)) j++; return j; }
@@ -62,7 +62,7 @@ function resultBody(ls: Line[], i: number, j: number): string {
   let b = ls.slice(i, j).map((l) => l.text);
   if (/^\s*:( |$)/.test(b[0] ?? "")) return b.map((t) => t.replace(/^\s*:( |$)/, "")).join("\n");
   if (/^\s*(#\+begin_|:RESULTS:\s*$)/i.test(b[0] ?? "")) b = b.slice(1, -1);
-  return dedent(b).join("\n");
+  return dedent(b).map((l) => l.replace(/^(\s*),(?=\*|#\+)/, "$1")).join("\n");
 }
 
 /** The `#+RESULTS:` line (and its result) right after the line ending at END, blank lines skipped, else null. */
@@ -80,11 +80,15 @@ function resultsAt(text: string, end: number): { from: number; to: number; body:
  *  form, which no output can close early), replacing the `#+RESULTS:` (and its result) that follows, if any.
  *  NAME gives org's named form `#+RESULTS: name`, which `:var` reads. APPEND (`:results append`) adds the `: `
  *  lines after an existing result instead of replacing it; a result that is not `: ` lines (drawer, table, block) is
- *  first turned into `: ` lines (a drawer already holding `: ` lines becomes `: : x`) so the order is kept. */
-export function resultsChange(text: string, src: Pick<Src, "indent" | "end">, output: string, name = "", append = false): { from: number; to: number; insert: string } {
+ *  first turned into `: ` lines (a drawer already holding `: ` lines becomes `: : x`) so the order is kept.
+ *  WRAP (`:wrap quote`, bare `:wrap` is `results`; undefined for none) puts the output in `#+begin_quote … #+end_quote`
+ *  instead, lines starting with `*` or `#+` comma-escaped (undone when read back); ignored when appending. */
+export function resultsChange(text: string, src: Pick<Src, "indent" | "end">, output: string, name = "", append = false, wrap?: string): { from: number; to: number; insert: string } {
   const colon = (t: string) => t.split("\n").map((l) => (l ? `${src.indent}: ${l}` : `${src.indent}:`)).join("\n");
   const body = output.replace(/\n+$/, ""), lns = body ? "\n" + colon(body) : "";
-  const res = `${src.indent}#+RESULTS:${name ? " " + name : ""}` + lns;
+  let res = `${src.indent}#+RESULTS:${name ? " " + name : ""}` + lns;
+  const w = wrap === undefined || append ? null : /^(\w+)\s*(.*)$/.exec(wrap.trim() || "results");
+  if (w) res = `${src.indent}#+RESULTS:${name ? " " + name : ""}\n${src.indent}#+begin_${w[1]}${w[2] ? " " + w[2] : ""}` + (body ? "\n" + body.split("\n").map((l) => src.indent + l.replace(/^(\s*)(?=\*|#\+)/, "$1,")).join("\n") : "") + `\n${src.indent}#+end_${w[1]}`;
   const r = resultsAt(text, src.end);
   if (r && append) return r.colon || r.empty ? { from: r.to, to: r.to, insert: lns } : { from: r.from, to: r.to, insert: r.head + "\n" + colon(r.body) + lns };
   return r ? { from: r.from, to: r.to, insert: res } : { from: src.end, to: src.end, insert: "\n\n" + res };

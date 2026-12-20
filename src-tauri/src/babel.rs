@@ -158,12 +158,12 @@ fn exports_arg(args: &str) -> Option<String> {
     Some(w.get(i + 1).filter(|v| !v.starts_with(':')).map_or(String::new(), |v| v.trim_matches('"').to_lowercase()))
 }
 
-/// Index after the result starting at line J, as `resultEnd` in babel.ts: `: ` lines, an example/src/export block,
+/// Index after the result starting at line J, as `resultEnd` in babel.ts: `: ` lines, any begin/end block,
 /// a `:RESULTS:` drawer, `|` table lines or one file link. An unclosed block or drawer consumes nothing.
 fn result_end(ls: &[&str], mut j: usize) -> usize {
     use regex::Regex;
     use std::sync::LazyLock;
-    static BLK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^#\+begin_(example|src|export)\b").unwrap());
+    static BLK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^#\+begin_(\w+)").unwrap());
     static FILE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^\[\[file:[^\]]*\]\]$").unwrap());
     let t = |k: usize| ls.get(k).map_or("", |l| l.trim());
     let fixed = |k: usize| t(k) == ":" || t(k).starts_with(": ");
@@ -396,6 +396,8 @@ mod exports_tests {
         // Other result shapes, and a block with no results yet.
         let t = "#+begin_src sh :exports code\nx\n#+end_src\n#+RESULTS:\n#+begin_example\na\n#+end_example\n|a|\n";
         assert_eq!(apply_exports(t), "#+begin_src sh :exports code\nx\n#+end_src\n|a|\n");
+        let t = "#+begin_src sh :exports code\nx\n#+end_src\n#+RESULTS:\n#+begin_quote\na\n#+end_quote\nz\n";
+        assert_eq!(apply_exports(t), "#+begin_src sh :exports code\nx\n#+end_src\nz\n", "a :wrap result is dropped too");
         let t = "#+begin_src sh :exports code\nx\n#+end_src\n#+RESULTS:\n:results:\na\n:end:\nz\n";
         assert_eq!(apply_exports(t), "#+begin_src sh :exports code\nx\n#+end_src\nz\n");
         assert_eq!(apply_exports("#+begin_src sh :exports results\nx\n#+end_src\nz\n"), "z\n");

@@ -481,3 +481,18 @@ test("resultsStatus: none stays quiet, silent shows the first line, a failure al
   assert.equal(resultsStatus("none", 2, ""), "⚠ The block exited with 2.");
   assert.equal(resultsStatus("silent", null, ""), "⚠ The block was stopped.");
 });
+
+test("resultsChange with :wrap puts the output in a begin/end block, escaped and replaced on re-run", () => {
+  const apply = (t: string, o: string, wrap?: string, append = false) => ((c) => t.slice(0, c.from) + c.insert + t.slice(c.to))(resultsChange(t, srcBlocks(t)[0], o, "n", append, wrap));
+  const t = "#+NAME: n\n#+begin_src sh\nx\n#+end_src";
+  const q = apply(t, "a\n", "quote");
+  assert.equal(q, t + "\n\n#+RESULTS: n\n#+begin_quote\na\n#+end_quote");
+  assert.equal(apply(q + "\nafter\n", "b\nc", "quote"), t + "\n\n#+RESULTS: n\n#+begin_quote\nb\nc\n#+end_quote\nafter\n");
+  assert.match(apply(t, "a", ""), /#\+begin_results\na\n#\+end_results$/, "bare :wrap is results");
+  assert.match(apply(t, "a", "src sh"), /#\+begin_src sh\na\n#\+end_src$/);
+  assert.match(apply(q, "z", "example"), /#\+begin_example\nz\n#\+end_example$/, "a different wrap replaces the old block");
+  const e = apply(t, "#+end_quote\n* h\nok", "quote");
+  assert.match(e, /\n,#\+end_quote\n,\* h\nok\n#\+end_quote$/);
+  assert.equal(named(e, "n")?.result, "#+end_quote\n* h\nok", "escapes are undone when :var reads it");
+  assert.equal(apply(q, "z", "quote", true), apply(q, "z", undefined, true), "append ignores wrap");
+});

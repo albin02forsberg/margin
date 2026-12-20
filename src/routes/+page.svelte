@@ -1698,7 +1698,7 @@
         if (mode === "silent" || mode === "none") {
           return flash(resultsStatus(mode, r.exit, r.output));
         }
-        view.dispatch({ changes: resultsChange(view.state.doc.toString(), now.at, r.output, now.name, mode === "append") });
+        view.dispatch({ changes: resultsChange(view.state.doc.toString(), now.at, r.output, now.name, mode === "append", blockArgs(view.state.doc.toString(), now.src).wrap) });
         if (r.exit !== 0) return flash(`⚠ ${dep ? `“${run.name}”` : "The block"} ${r.exit == null ? "was stopped" : `exited with ${r.exit}`}.`);
         flash("Ran the block.");
       }
