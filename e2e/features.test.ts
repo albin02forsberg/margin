@@ -2568,6 +2568,20 @@ describe("Run code blocks (babel)", () => {
     await browser.keys([Key.Ctrl, "s"]);
     await fileMatches(join(d.notes, "all.org"), (s) => s.includes("#+end_src\n\n#+RESULTS:\n: got 1\n\n#+NAME: one") && s.includes("#+RESULTS: one\n: 1\n") && s.split("#+RESULTS").length === 3, "results not written once per block");
   });
+
+  it("palette: run all code blocks also runs #+CALL: lines in order (#1592)", async () => {
+    writeFileSync(join(d.notes, "calls.org"), "#+title: Calls\n\n#+NAME: hi\n#+begin_src sh :var x=1\necho \"v$x\"\n#+end_src\n\n#+CALL: hi(x=5)\n");
+    await browser.keys([Key.Ctrl, "p"]);
+    await answer("Open a note", "Calls");
+    await find(".status .file", "calls.org");
+    await noPicker();
+    await palette("run all code blocks in the note");
+    await answer("Run this sh block", "Run");
+    await answer("Run this sh block", "Run"); // the call, with its own arguments
+    await find(".status .msg", "Ran 2 blocks");
+    await browser.keys([Key.Ctrl, "s"]);
+    await fileMatches(join(d.notes, "calls.org"), (s) => s.includes("#+end_src\n\n#+RESULTS: hi\n: v1\n") && s.includes("#+CALL: hi(x=5)\n\n#+RESULTS: hi\n: v5"), "call result missing");
+  });
 });
 
 describe("Tag rename and open task-search tabs", () => {

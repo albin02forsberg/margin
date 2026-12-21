@@ -1730,7 +1730,7 @@
     return "ran";
   }
 
-  /** Palette: run every code block of the note (SUBTREE: under the heading at the cursor) in order, like
+  /** Palette: run every code block and `#+CALL:` line of the note (SUBTREE: under the heading at the cursor) in order, like
    *  org-babel-execute-buffer / -subtree (mermaid and `:eval no` skipped); stops at the first that fails or is cancelled. */
   async function runAll(subtree: boolean) {
     if (!inFile()) return flash("Open a note first.");
