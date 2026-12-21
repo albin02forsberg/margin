@@ -14,7 +14,7 @@
   import type { ChangeSet, ChangeSpec, EditorState } from "@codemirror/state";
   import * as ed from "$lib/editor";
   import { linkFor, asUrl, asWebUrl } from "$lib/weblink";
-  import { babelJob, resultsAt, cacheKey, resultsChange, resultsMode, evalMode, resultsTable, tableOutput, resultsStatus, blockArgs, wrapCode, varsFor, valueCode, tangleFiles, runOrder } from "$lib/babel";
+  import { babelJob, resultsAt, cacheKey, resultsChange, resultsMode, evalMode, resultsTable, tableOutput, resultsStatus, blockArgs, wrapCode, varsFor, valueCode, tangleFiles, runOrder, fileTarget, withFile } from "$lib/babel";
   import { svgs } from "$lib/diagram";
   import { accepted, changeLabel, hitKey, type Hit as ReplaceHit } from "$lib/replace";
   import { affectsBibKeywords, bibKeywords, citeText, type BibEntry } from "$lib/cite";
@@ -1691,7 +1691,12 @@
         return fail(`${src.lang ? `${src.lang} blocks` : "Blocks without a language"} don't run: list ${lang || "sh"} under “Run code blocks” in Settings (Space f c).`);
       const dir = args.dir?.trim() ?? "";
       const table = resultsTable(args) || run.header != null; // :results table, or a :var table's header to put back
-      const body = wrapCode(run.code, args), key = `${path}\n${lang}\n${dir}\n${body}`, code = valueCode(src.lang, body, args.results, varsFor(src.lang, run.vars), table); // :noweb expanded, so an edited <<ref>> asks again
+      // :results file: the code gets the checked absolute path as `file`, the result links it (relative to the note's folder)
+      const ft = fileTarget(args), fp = typeof ft === "string" ? await call<{ path: string; exists: boolean }>("babel_file", { note: path, rel: ft }).catch((e) => String(e)) : null;
+      if (ft && typeof ft === "object") return fail(ft.error);
+      if (typeof fp === "string") return fail(fp);
+      const vs = fp ? withFile(run.vars, fp.path) : run.vars;
+      const body = wrapCode(run.code, args), key = `${path}\n${lang}\n${dir}\n${body}`, code = valueCode(src.lang, body, args.results, varsFor(src.lang, vs), table); // :noweb expanded, so an edited <<ref>> asks again
       // :cache yes (not on a #+CALL: line, nor :results silent / none, which keep no results): unchanged → no run.
       const cache = args.cache?.trim().toLowerCase() === "yes" && run.at === src && (dep || !["silent", "none"].includes(resultsMode(args)));
       const old = cache ? resultsAt(view.state.doc.toString(), src.end)?.hash : undefined, hash = cache ? await cacheKey(run.code, run.vars, args) : "";
@@ -1715,10 +1720,12 @@
         flash(pre + resultsStatus(mode, r.exit, r.output));
         return r.exit === 0 ? "ran" : "failed";
       }
-      const t = table && r.exit === 0 ? tableOutput(r.output, now.header) : null; // anything else stays `: ` lines
-      view.dispatch({ changes: resultsChange(view.state.doc.toString(), now.at, t ?? r.output, now.name, mode === "append", blockArgs(view.state.doc.toString(), now.src).wrap, r.exit === 0 ? hash : "", t != null) });
+      const t = table && r.exit === 0 && !fp ? tableOutput(r.output, now.header) : null; // anything else stays `: ` lines
+      const link = r.exit === 0 && typeof ft === "string" ? ft : ""; // a failed run writes its output instead
+      view.dispatch({ changes: resultsChange(view.state.doc.toString(), now.at, t ?? r.output, now.name, mode === "append", blockArgs(view.state.doc.toString(), now.src).wrap, r.exit === 0 ? hash : "", t != null, link) });
       if (r.exit !== 0) return fail(`⚠ ${dep ? `“${run.name}”` : "The block"} ${r.exit == null ? "was stopped" : `exited with ${r.exit}`}.`);
-      flash(pre + "Ran the block.");
+      const made = !link || (await call<{ exists: boolean }>("babel_file", { note: path, rel: link }).then((f) => f.exists, () => false));
+      flash(pre + (made ? "Ran the block." : `⚠ Ran the block, but it didn't make ${link}.`));
     }
     return "ran";
   }

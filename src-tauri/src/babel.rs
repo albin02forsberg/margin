@@ -85,10 +85,7 @@ fn target(notes: &Path, dir: &Path, rel: &str) -> Result<std::path::PathBuf, Str
     use std::path::Component;
     let r = Path::new(rel);
     if rel.trim().is_empty() || !r.components().all(|c| matches!(c, Component::Normal(_) | Component::CurDir)) {
-        return Err(format!("{rel}: a tangle path must be relative to the note's folder, without .."));
-    }
-    if r.extension().is_some_and(|e| e.eq_ignore_ascii_case("org")) {
-        return Err(format!("{rel} is a note; tangle to a code file"));
+        return Err(format!("{rel}: the path must be relative to the note's folder, without .."));
     }
     let p = dir.join(r);
     let notes = notes.canonicalize().map_err(|e| format!("notes folder: {e}"))?;
@@ -108,6 +105,9 @@ pub fn tangle(notes: &Path, note: &Path, files: &[Tangle], write: bool) -> Resul
     let dir = note.parent().ok_or("the note has no folder")?;
     let mut plan = Vec::new();
     for f in files {
+        if Path::new(&f.path).extension().is_some_and(|e| e.eq_ignore_ascii_case("org")) {
+            return Err(format!("{} is a note; tangle to a code file", f.path));
+        }
         let p = target(notes, dir, &f.path)?;
         if p.is_dir() {
             return Err(format!("{} is a folder", f.path));
@@ -149,6 +149,28 @@ pub fn babel_tangle(s: tauri::State<crate::App>, note: std::path::PathBuf, files
     let notes = s.cfg().notes();
     crate::in_notes(&notes, &note)?;
     tangle(&notes, &note, &files, write)
+}
+
+/// A `:file` result (`:results file`): its absolute path and whether it exists yet.
+#[derive(serde::Serialize, Debug)]
+pub struct File {
+    pub path: String,
+    pub exists: bool,
+}
+
+/// `:file REL` (relative to the folder of NOTE, in NOTES), checked like a tangle target.
+pub fn file(notes: &Path, note: &Path, rel: &str) -> Result<File, String> {
+    let p = target(notes, note.parent().ok_or("the note has no folder")?, rel).map_err(|e| format!(":file {e}"))?;
+    Ok(File { exists: p.is_file(), path: p.to_string_lossy().into_owned() })
+}
+
+/// Before a `:results file` run: the path the code gets as `file`; after it: whether the block made the file.
+#[tauri::command(async)]
+pub fn babel_file(s: tauri::State<crate::App>, note: std::path::PathBuf, rel: String) -> Result<File, String> {
+    s.check(&note)?;
+    let notes = s.cfg().notes();
+    crate::in_notes(&notes, &note)?;
+    file(&notes, &note, &rel)
 }
 
 /// The last `:exports` value in the header arguments ARGS, lowercased ("" when it has none), if any.
@@ -633,6 +655,26 @@ mod tests {
         tangle(&notes, &note, &changed, true).unwrap();
         assert_eq!(std::fs::read_to_string(notes.join("sub/a.conf")).unwrap(), "b\n");
         assert_eq!(std::fs::read_to_string(notes.join("sub/a.conf.bak")).unwrap(), "a\n");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn file_stays_inside_notes() {
+        let root = std::env::temp_dir().join(format!("margin-file-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (notes, outside) = (root.join("notes"), root.join("outside"));
+        std::fs::create_dir_all(notes.join("sub")).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::os::unix::fs::symlink(&outside, notes.join("sub/out")).unwrap();
+        let note = notes.join("sub/n.org");
+        for bad in ["../x.png", "/tmp/x.png", "out/x.png", "", "a/../../x"] {
+            let e = file(&notes, &note, bad).unwrap_err();
+            assert!(e.starts_with(":file") && !e.contains("tangle"), "{bad}: {e}");
+        }
+        let f = file(&notes, &note, "img/x.png").unwrap();
+        assert_eq!((f.path, f.exists), (notes.join("sub/img/x.png").to_string_lossy().into_owned(), false));
+        std::fs::write(notes.join("sub/x.png"), "").unwrap();
+        assert!(file(&notes, &note, "./x.png").unwrap().exists);
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

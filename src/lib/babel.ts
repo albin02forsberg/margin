@@ -101,9 +101,14 @@ export async function cacheKey(code: string, vars: Var[], args: Record<string, s
  *  WRAP (`:wrap quote`, bare `:wrap` is `results`; undefined for none) puts the output in `#+begin_quote … #+end_quote`
  *  instead, lines starting with `*` or `#+` comma-escaped (undone when read back); ignored when appending.
  *  HASH (`:cache yes`) writes `#+RESULTS[hash]:`; on append it replaces the old head's hash. TABLE: OUTPUT is an org
- *  table (`tableOutput`), written as it is; appended to a table (or empty result) it adds rows, to anything else `: ` lines. */
-export function resultsChange(text: string, src: Pick<Src, "indent" | "end">, output: string, name = "", append = false, wrap?: string, hash = "", table = false): { from: number; to: number; insert: string } {
+ *  table (`tableOutput`), written as it is; appended to a table (or empty result) it adds rows, to anything else `: ` lines.
+ *  LINK (`:results file`): the result is `[[file:LINK]]` instead of OUTPUT; a file result is one link, so it always replaces. */
+export function resultsChange(text: string, src: Pick<Src, "indent" | "end">, output: string, name = "", append = false, wrap?: string, hash = "", table = false, link = ""): { from: number; to: number; insert: string } {
   const r = resultsAt(text, src.end), tbl = table && (!append || !r || r.empty || /^\s*\|/.test(r.body));
+  if (link) {
+    const res = `${src.indent}#+RESULTS${hash ? `[${hash}]` : ""}:${name ? " " + name : ""}\n${src.indent}[[file:${link}]]`;
+    return r ? { from: r.from, to: r.to, insert: res } : { from: src.end, to: src.end, insert: "\n\n" + res };
+  }
   const colon = (t: string) => t.split("\n").map((l) => (tbl ? src.indent + l : l ? `${src.indent}: ${l}` : `${src.indent}:`)).join("\n");
   const body = output.replace(/\n+$/, ""), lns = body ? "\n" + colon(body) : "", tag = hash ? `[${hash}]` : "";
   let res = `${src.indent}#+RESULTS${tag}:${name ? " " + name : ""}` + lns;
@@ -176,6 +181,23 @@ export function resultsMode(args: Record<string, string>): "replace" | "silent" 
 
 /** `:results table` (any order with the other `:results` words): the output is written as an org table (`tableOutput`). */
 export const resultsTable = (args: Record<string, string>) => (args.results ?? "").toLowerCase().split(/\s+/).includes("table");
+
+/** `:results file` (not `output file`, whose stdout would go in the file): the code makes `:file` and the result links it. */
+export const resultsFile = (args: Record<string, string>) => { const w = (args.results ?? "").toLowerCase().split(/\s+/); return w.includes("file") && !w.includes("output"); };
+
+/** The file a `:results file` block (ARGS) makes: `:output-dir` + `:file`, relative to the note's folder with `/`
+ *  separators, else null (no `:results file`). No `:file`, an absolute path or `..` is an error. */
+export function fileTarget(args: Record<string, string>): string | null | { error: string } {
+  if (!resultsFile(args)) return null;
+  const f = args.file?.trim(), d = args["output-dir"]?.trim();
+  if (!f) return { error: ":results file needs :file name.png, the file the code makes." };
+  const p = (d ? d + "/" + f : f).replace(/\\/g, "/").replace(/\/{2,}/g, "/");
+  if (/^(\/|~|[A-Za-z]:)/.test(p) || p.split("/").includes("..")) return { error: `:file ${p}: the path must be relative to the note's folder, without ..` };
+  return p.replace(/^(\.\/)+/, "");
+}
+
+/** VARS plus `file` = ABS (the `:file` path, absolute so a `:dir` doesn't move it), unless a `:var file=` is set: that one wins. */
+export const withFile = (vars: Var[], abs: string): Var[] => (vars.some(([k]) => k === "file") ? vars : [...vars, ["file", abs, "str"]]);
 
 /** OUTPUT as an aligned org table for table mode, else null (written as `: ` lines): `|` lines as they are, or a JSON
  *  array (python's / node's value under table mode, see `valueCode`) as rows, a flat array as one row; ragged rows are
