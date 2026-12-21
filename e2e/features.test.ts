@@ -2581,6 +2581,23 @@ describe("Run code blocks (babel)", () => {
     await browser.keys([Key.Ctrl, "s"]);
     await fileMatches(join(d.notes, "calls.org"), (s) => s.includes("#+end_src\n\n#+RESULTS: hi\n: v1\n") && s.includes("#+CALL: hi(x=5)\n\n#+RESULTS:\n: v5"), "call result missing");
   });
+
+  it("Ctrl+Enter in an inline src_sh{…} writes {{{results(=…=)}}} after it, replaced on a re-run (#1588)", async () => {
+    writeFileSync(join(d.notes, "inline.org"), "#+title: Inline\n\nSay src_sh{echo hi} now.\n");
+    await browser.keys([Key.Ctrl, "p"]);
+    await answer("Open a note", "Inline");
+    await find(".status .file", "inline.org");
+    await noPicker();
+    await browser.keys(Key.Escape);
+    await type("3G06l"); // on the "s" of src_sh
+    await browser.keys([Key.Ctrl, Key.Enter]);
+    await answer("Run this sh block", "Run");
+    await find(".cm-content", "{{{results(=hi=)}}}");
+    await browser.keys([Key.Ctrl, Key.Enter]); // same code: no question, result replaced
+    await browser.pause(1000);
+    await browser.keys([Key.Ctrl, "s"]);
+    await fileMatches(join(d.notes, "inline.org"), (s) => s === "#+title: Inline\n\nSay src_sh{echo hi} {{{results(=hi=)}}} now.\n", "inline result not written once");
+  });
 });
 
 describe("Tag rename and open task-search tabs", () => {

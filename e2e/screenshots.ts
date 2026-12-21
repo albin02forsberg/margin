@@ -411,6 +411,15 @@ async function pngs() {
     await type("u");
   }
 
+  if (want("inline-babel")) { // #1588: inline src_ / call_ forms styled as code, with an inline result after them
+    await browser.keys(Key.Escape);
+    await type("GoBuild size: src_sh{du -sh dist | cut -f1} {{{results(=42M=)}}}, tests: call_count(dir=\"e2e\").");
+    await browser.keys(Key.Escape);
+    await type("k");
+    await shot("inline-babel");
+    await type("u");
+  }
+
   if (want("print-bibliography")) { // #1336: the cited entries listed under #+PRINT_BIBLIOGRAPHY:, unknown key as [key?]
     await open("Sync literature", "literature.org");
     await find(".cm-org-bibliography li", "Local-first software");

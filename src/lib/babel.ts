@@ -2,8 +2,9 @@
 import { align, cells } from "./orgtable.ts";
 
 /** A `#+begin_src LANG … #+end_src` block: its language, code (org's `,*` / `,#+` escapes undone),
- *  indentation and the offsets of the start of its `#+begin_src` line and the end of its `#+end_src` line. */
-export type Src = { lang: string; code: string; indent: string; from: number; end: number };
+ *  indentation and the offsets of the start of its `#+begin_src` line and the end of its `#+end_src` line. INLINE: an
+ *  inline `src_LANG{code}` (FROM / END: the form's), with no begin line or `#+HEADER:` lines (its header args are the Job's). */
+export type Src = { lang: string; code: string; indent: string; from: number; end: number; inline?: boolean };
 
 type Line = { text: string; from: number; to: number };
 function lines(text: string): Line[] {
@@ -278,8 +279,50 @@ export function callAt(text: string, pos: number): Call | null {
 
 /** A run Ctrl+Enter does: block SRC with shell variables VARS, its results written under AT (the block, or the
  *  `#+CALL:` line) as `#+RESULTS: NAME` (unnamed when NAME is ""). CODE: SRC's code, `:noweb` references expanded.
- *  HEADER: the header row `tableInput` split off the first table `:var`, put back on a table result (org's default). */
-export type Job = { src: Src; code: string; vars: Var[]; at: Pick<Src, "indent" | "end">; name: string; header?: string };
+ *  HEADER: the header row `tableInput` split off the first table `:var`, put back on a table result (org's default).
+ *  INLINE: an inline `src_` / `call_` form ran (its range and header args), whose result goes after it (`inlineResult`). */
+export type Job = { src: Src; code: string; vars: Var[]; at: Pick<Src, "indent" | "end">; name: string; header?: string; inline?: { from: number; to: number; head: string } };
+
+/** An inline form in a line (org-babel inline): `src_LANG[header]{code}` (braces balanced) or
+ *  `call_NAME[header](args)[header]`, starting the line or after a character that is no word character nor `-`, so
+ *  `foo_call_x(` is prose. FROM / TO: offsets in the line (TO: after the last `}` / `)` / `]`); HEAD: its header args
+ *  as written (a call's two brackets joined). */
+export type Inline = { from: number; to: number; head: string } & ({ lang: string; code: string } | { name: string; args: [string, string][] });
+export function inlineForms(line: string): Inline[] {
+  const out: Inline[] = [];
+  for (const m of line.matchAll(/(?<![\w-])(?:src_([^\s[\]{}]+)(?:\[([^\]]*)\])?\{|call_([^\s()[\]]+)(?:\[([^\]]*)\])?\(([^)]*)\)(?:\[([^\]]*)\])?)/g)) {
+    const from = m.index!;
+    if (m[3] != null) { out.push({ from, to: from + m[0].length, head: [m[4], m[6]].filter(Boolean).join(" "), name: m[3], args: parseVars(m[5]) }); continue; }
+    let i = from + m[0].length, depth = 1;
+    for (; i < line.length && depth; i++) depth += line[i] === "{" ? 1 : line[i] === "}" ? -1 : 0;
+    if (!depth) out.push({ from, to: i, head: m[2] ?? "", lang: m[1], code: line.slice(from + m[0].length, i - 1) });
+  }
+  return out;
+}
+
+/** The inline form POS is in (its end excluded, so Ctrl+Enter right after `}` keeps its default), offsets in TEXT;
+ *  none on keyword and comment lines, inside blocks or inside a `=verbatim=` / `~code~` span. */
+export function inlineAt(text: string, pos: number): Inline | null {
+  const from = text.lastIndexOf("\n", pos - 1) + 1, nl = text.indexOf("\n", pos), line = text.slice(from, nl < 0 ? text.length : nl);
+  if (/^\s*#(\+|\s|$)/.test(line)) return null;
+  const f = inlineForms(line).find((f) => pos - from >= f.from && pos - from < f.to);
+  if (!f) return null;
+  const spans = [...line.matchAll(/(?<![^\s({'"])([=~])[^\s=~](?:.*?[^\s])?\1(?![^\s.,;:!?')}"-])/g)].map((m) => [m.index!, m.index! + m[0].length]);
+  if (spans.some(([a, b]) => f.from < b && f.to > a)) return null;
+  const n = text.slice(0, from).split("\n").length - 1;
+  let outside = false; // line N is no block's
+  for (const i of bare(text.split("\n"))) if (i >= n) { outside = i === n; break; }
+  return outside ? { ...f, from: from + f.from, to: from + f.to } : null;
+}
+
+/** The edit that puts OUTPUT right after inline form F as ` {{{results(=OUT=)}}}` (org's inline result), replacing
+ *  the one already there. Only its first line goes in; `,` is escaped (a macro argument separator) and `}}}` broken,
+ *  so the macro reads back whole. No output gives `{{{results()}}}`. */
+export function inlineResult(text: string, f: { to: number }, output: string): { from: number; to: number; insert: string } {
+  const out = output.replace(/^\n+/, "").split("\n")[0].trim().replace(/,/g, "\\,").replace(/\}\}\}/g, "}} }");
+  const old = /^[ \t]*\{\{\{results\(.*?\)\}\}\}/.exec(text.slice(f.to).split("\n", 1)[0]);
+  return { from: f.to, to: f.to + (old?.[0].length ?? 0), insert: ` {{{results(${out ? `=${out}=` : ""})}}}` };
+}
 
 /** The header of the first table among VARS (undefined: none, or that table had none). */
 const headerOf = (vars: Var[]) => vars.find(([, v, k, h]) => k === "ref" && (h != null || tableRows(v)))?.[3];
@@ -356,7 +399,7 @@ export const noteArgs = (text: string): NoteArgs => ({ file: fileArgs(text), hea
  *  line; `:var`s add up. NOTE: `noteArgs(text)`, passed in when reading many blocks. */
 export function blockArgs(text: string, src: Src, note = noteArgs(text)): Record<string, string> {
   const hs: string[] = [], lang = src.lang.toLowerCase(), { file, heads } = note;
-  for (let e = src.from - 1; e > 0; ) { // E: the "\n" ending the line above; the same walk as nameAbove
+  for (let e = src.inline ? 0 : src.from - 1; e > 0; ) { // E: the "\n" ending the line above; the same walk as nameAbove
     const st = text.lastIndexOf("\n", e - 1) + 1, l = text.slice(st, e);
     if (!AFFIL.test(l)) break;
     const m = /^\s*#\+header:(.*)/i.exec(l);
@@ -367,7 +410,7 @@ export function blockArgs(text: string, src: Src, note = noteArgs(text)): Record
   while (lo < hi) { const mid = (lo + hi) >> 1; if (heads[mid].from < src.from) lo = mid + 1; else hi = mid; }
   const sub: Record<string, string>[] = [];
   for (let h = lo - 1; h >= 0; h = heads[h].up) sub.unshift(heads[h].args[""] ?? {}, heads[h].args[lang] ?? {});
-  return [file[""] ?? {}, file[lang] ?? {}, ...sub, ...hs.map(headerArgs), headerArgs(text.slice(src.from).split("\n", 1)[0])].reduce(mergeArgs);
+  return [file[""] ?? {}, file[lang] ?? {}, ...sub, ...hs.map(headerArgs), src.inline ? {} : headerArgs(text.slice(src.from).split("\n", 1)[0])].reduce(mergeArgs);
 }
 
 /** What `:eval` in ARGS (see `blockArgs`) allows when running: `no` (also `never`) never runs, `query` always asks,
@@ -456,18 +499,26 @@ export function resolveVars(text: string, pairs: [string, string][], stack: stri
   return { vars };
 }
 
-/** What Ctrl+Enter at POS runs: the src block there, or the block a `#+CALL:` line names (its arguments override the
- *  block's `:var`s); a dependency without results comes first (`need`). Null when POS is in neither. */
+/** JOB's header args: its block's (`blockArgs`), an inline form's own over them. */
+export const jobArgs = (text: string, job: Pick<Job, "src" | "inline">, note = noteArgs(text)): Record<string, string> =>
+  job.inline ? mergeArgs(blockArgs(text, job.src, note), headerArgs(job.inline.head)) : blockArgs(text, job.src, note);
+
+/** What Ctrl+Enter at POS runs: the src block there, the block a `#+CALL:` line or an inline `call_name()` names (its
+ *  arguments override the block's `:var`s), or an inline `src_lang{}`; a dependency without results comes first
+ *  (`need`). Null when POS is in none of them. */
 export function babelJob(text: string, pos: number): Job | { need: Job } | { error: string } | null {
-  const here = srcAt(text, pos), call = here ? null : callAt(text, pos);
-  if (!here && !call) return null;
-  const name = here ? nameAbove(text, here.from) : call!.name, src = here ?? named(text, name)?.src;
+  const here = srcAt(text, pos), call = here ? null : callAt(text, pos), il = here || call ? null : inlineAt(text, pos);
+  if (!here && !call && !il) return null;
+  const ic = il && "name" in il ? il : null, name = here ? nameAbove(text, here.from) : call?.name ?? ic?.name ?? "";
+  const src = here ?? (il && "lang" in il ? { lang: il.lang, code: il.code, indent: "", from: il.from, end: il.to, inline: true } : named(text, name)?.src);
   if (!src) return { error: `No code block named “${name}” in this note.` };
-  const note = noteArgs(text), pairs = new Map(blockVars(text, src, note));
-  for (const [k, v] of call?.args ?? []) pairs.set(k, v);
-  const r = resolveVars(text, [...pairs], name ? [name] : [], note, blockArgs(text, src, note)), c = expandNoweb(text, src, "run", note);
+  const note = noteArgs(text), inline = il ? { from: il.from, to: il.to, head: il.head } : undefined, args = jobArgs(text, { src, inline }, note);
+  const pairs = new Map(parseVars(args.var ?? ""));
+  for (const [k, v] of call?.args ?? ic?.args ?? []) pairs.set(k, v);
+  const r = resolveVars(text, [...pairs], name ? [name] : [], note, args), c = src.inline ? { code: src.code } : expandNoweb(text, src, "run", note);
   if ("error" in c) return c;
-  return "vars" in r ? { src, code: c.code, vars: r.vars, at: call ?? src, name: here ? name : "", header: headerOf(r.vars) } : r;
+  if (!("vars" in r)) return r;
+  return { src, code: c.code, vars: r.vars, at: inline ? { indent: "", end: inline.to } : call ?? src, name: here ? name : "", header: headerOf(r.vars), ...(inline && { inline }) };
 }
 
 /** VARS as `sh` assignments to put before a block's code, each value single-quoted (`'` as `'\''`), so `$()`,

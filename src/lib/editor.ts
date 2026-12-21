@@ -33,6 +33,7 @@ import { lineContext, syntaxAt } from "./syntax";
 import { bibEditMatters, bibLine, bibliography, chip, citeAt, citeQuery, cites, citeText, printBibDirective, type BibEntry } from "./cite";
 import { mentions, radio, radioEditMatters, type Radio } from "./radio";
 import { diagrams } from "./diagram";
+import { inlineForms } from "./babel";
 export { directive as transcludeLine } from "./transclude";
 import { block, expandSnippet, snippetAt, snippetPrompts, type Snippet } from "./snippet";
 export type { Snippet } from "./snippet";
@@ -470,7 +471,7 @@ function radioOf(state: EditorState): Radio {
 const markCache = new Map<string, Decoration>();
 const tokMark = (cls: string) => markCache.get(cls) ?? (markCache.set(cls, Decoration.mark({ class: cls })), markCache.get(cls)!);
 
-/** Inline markup on one line: links, dates, emphasis, footnotes, cookies, radio mentions. */
+/** Inline markup on one line: links, dates, emphasis, footnotes, cookies, radio mentions, inline src_ / call_ forms. */
 function inline(out: Range<Decoration>[], text: string, from: number, active: boolean, conf: OrgConf, rad: Radio) {
   const taken: [number, number][] = [];
   const free = (a: number, b: number) => !taken.some(([x, y]) => a < y && b > x);
@@ -518,6 +519,10 @@ function inline(out: Range<Decoration>[], text: string, from: number, active: bo
     if (free(s, e)) { taken.push([s, e]); out.push(mark("cm-org-fn").range(s, e)); }
   }
   for (const m of mentions(text, rad)) if (free(from + m.from, from + m.to)) out.push(mark("cm-org-link cm-org-radio").range(from + m.from, from + m.to));
+  for (const f of inlineForms(text)) { // inline src_ / call_ (Ctrl+Enter runs them) look like ~code~
+    const s = from + f.from, e = from + f.to;
+    if (free(s, e)) { taken.push([s, e]); out.push(mark("cm-org-em-c").range(s, e)); }
+  }
   const EM: Record<string, string> = { "*": "b", "/": "i", _: "u", "=": "v", "~": "c", "+": "s" };
   for (const m of text.matchAll(EMPH)) {
     const s = from + m.index! + m[1].length, e = s + m[3].length + 2;
