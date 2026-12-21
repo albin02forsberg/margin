@@ -111,6 +111,11 @@ export function resultsChange(text: string, src: Pick<Src, "indent" | "end">, ou
   if (w) res = `${src.indent}#+RESULTS${tag}:${name ? " " + name : ""}\n${src.indent}#+begin_${w[1]}${w[2] ? " " + w[2] : ""}` + (body ? "\n" + body.split("\n").map((l) => src.indent + l.replace(/^(\s*)(?=\*|#\+)/, "$1,")).join("\n") : "") + `\n${src.indent}#+end_${w[1]}`;
   if (r && append) {
     const head = hash ? r.head.replace(/#\+RESULTS(\[[^\]]*\])?:/i, `#+RESULTS${tag}:`) : r.head, hl = r.from + r.head.length;
+    if (tbl && !r.empty && !r.colon && body) {
+      const old = r.body.split("\n").map((l) => l.trim()), add = body.split("\n").map((l) => l.trim());
+      if (cells(add[0])?.join("|") === cells(old[0])?.join("|")) add.splice(0, cells(add[1] ?? "") === null ? 2 : 1);
+      return { from: r.from, to: r.to, insert: head + "\n" + align([...old, ...add].map((l) => src.indent + l)).join("\n") };
+    }
     if (r.colon || r.empty || tbl) return head === r.head ? { from: r.to, to: r.to, insert: lns } : { from: r.from, to: r.to, insert: head + text.slice(hl, r.to) + lns };
     return { from: r.from, to: r.to, insert: head + "\n" + colon(r.body) + lns };
   }

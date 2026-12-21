@@ -69,6 +69,13 @@ test("append to a drawer, table or empty result keeps order in one #+RESULTS:", 
   assert.equal(ap(src + "#+RESULTS:\n* Heading", "b"), src + "#+RESULTS:\n: b\n* Heading");
 });
 
+test("append to a table result realigns it and drops a repeated header", () => {
+  const ap = (t: string, o: string, ind = "") => ((c) => t.slice(0, c.from) + c.insert + t.slice(c.to))(resultsChange(t, { ...srcAt(t, 5)!, indent: ind }, o, "", true, undefined, "", true));
+  const src = "#+begin_src sh\nx\n#+end_src\n\n";
+  assert.equal(ap(src + "#+RESULTS:\n| a | b |\n|---+---|\n| 1 | 2 |\nafter", "| a | b |\n|---+---|\n| 100 | 2 |"), src + "#+RESULTS:\n|   a | b |\n|-----+---|\n|   1 | 2 |\n| 100 | 2 |\nafter");
+  assert.equal(ap(src + "#+RESULTS:\n| 1 |\n", "| 22 |"), src + "#+RESULTS:\n|  1 |\n| 22 |\n");
+});
+
 test(":cache yes writes #+RESULTS[hash]:, resultsAt reads it back, append keeps the name and takes the new hash", () => {
   const ch = (t: string, o: string, name = "", append = false, hash = "") => ((c) => t.slice(0, c.from) + c.insert + t.slice(c.to))(resultsChange(t, srcAt(t, 5)!, o, name, append, undefined, hash));
   const src = "#+begin_src sh\nx\n#+end_src", s = srcAt(src, 5)!;
