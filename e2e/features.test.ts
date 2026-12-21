@@ -2576,8 +2576,7 @@ describe("Run code blocks (babel)", () => {
     await find(".status .file", "calls.org");
     await noPicker();
     await palette("run all code blocks in the note");
-    await answer("Run this sh block", "Run");
-    await answer("Run this sh block", "Run"); // the call, with its own arguments
+    await answer("Run this sh block", "Run"); // the call has the same code, so it isn't asked again
     await find(".status .msg", "Ran 2 blocks");
     await browser.keys([Key.Ctrl, "s"]);
     await fileMatches(join(d.notes, "calls.org"), (s) => s.includes("#+end_src\n\n#+RESULTS: hi\n: v1\n") && s.includes("#+CALL: hi(x=5)\n\n#+RESULTS: hi\n: v5"), "call result missing");
