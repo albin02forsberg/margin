@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { srcAt, srcBlocks, resultsChange, diagramKey, headerArgs, tangleFiles, parseVars, named, callAt, babelJob, tableInput, shellVars, varsFor, valueCode, blockArgs, fileArgs, expandNoweb, resultsMode, evalMode, wrapCode, resultsStatus, resultsAt, cacheKey, tableOutput, resultsTable, runOrder, type Tangled } from "./babel.ts";
+import { srcAt, srcBlocks, resultsChange, diagramKey, headerArgs, tangleFiles, parseVars, named, callAt, babelJob, tableInput, shellVars, varsFor, valueCode, blockArgs, fileArgs, expandNoweb, resultsMode, evalMode, wrapCode, resultsStatus, resultsAt, cacheKey, tableOutput, resultsTable, runOrder, fileTarget, resultsFile, withFile, type Tangled } from "./babel.ts";
 import { execFileSync } from "node:child_process";
 
 test("headerArgs reads :key value pairs, quoted values and bare keys", () => {
@@ -633,4 +633,45 @@ test("runOrder lists the blocks a batch runs in order, skipping mermaid and :wra
   }
   assert.equal(srcBlocks(x).length, 4, "the :wrap src result is a block");
   assert.deepEqual(at(x), ["echo 1", "  echo 2"]);
+});
+
+test(":results file: fileTarget joins :output-dir and :file, relative to the note's folder; others are refused", () => {
+  const f = (a: string) => fileTarget(headerArgs(`#+begin_src sh ${a}`));
+  assert.equal(f(":file x.png"), null, ":file alone does nothing special");
+  assert.equal(f(":results output file :file x.png"), null, "output file is not a link to code-made files");
+  assert.equal(resultsFile(headerArgs("#+begin_src sh :results silent file")), true);
+  assert.equal(f(":results file :file x.png"), "x.png");
+  assert.equal(f(":results file :file ./img/x.png"), "img/x.png");
+  assert.equal(f(":results file :output-dir img/ :file x.png"), "img/x.png");
+  assert.equal(f(':results file :file "img\\x.png"'), "img/x.png", "Windows separators become /");
+  for (const bad of [":file /tmp/x.png", ":file ../x.png", ":file a/../../x", ":file ~/x.png", ":file C:\\x.png", ":output-dir .. :file x.png", ""]) {
+    const r = f(":results file " + bad);
+    assert.ok(r !== null && typeof r === "object", bad);
+  }
+  assert.match((f(":results file") as { error: string }).error, /needs :file/);
+});
+
+test(":results file writes #+RESULTS: with a file link, replacing any result, also on append", async () => {
+  const t = "#+begin_src sh :results file :file x.png\necho > \"$file\"\n#+end_src";
+  const src = srcBlocks(t)[0], apply = (x: string, c: { from: number; to: number; insert: string }) => x.slice(0, c.from) + c.insert + x.slice(c.to);
+  const once = apply(t, resultsChange(t, src, "ignored", "", false, undefined, "", false, "x.png"));
+  assert.equal(once, t + "\n\n#+RESULTS:\n[[file:x.png]]");
+  assert.equal(apply(once, resultsChange(once, src, "", "", true, undefined, "", false, "y.png")), t + "\n\n#+RESULTS:\n[[file:y.png]]");
+  const old = t + "\n\n#+RESULTS: n\n: a\n: b\n\nafter";
+  assert.equal(apply(old, resultsChange(old, src, "", "n", false, undefined, "ab", false, "x.png")), t + "\n\n#+RESULTS[ab]: n\n[[file:x.png]]\n\nafter");
+  assert.equal(resultsAt(once, src.end)!.body, "[[file:x.png]]", "read back as one link");
+  // The :cache hash covers :file and :output-dir like any other header argument.
+  const k = (a: string) => cacheKey("x", [], headerArgs(`#+begin_src sh :results file ${a}`));
+  assert.notEqual(await k(":file a.png"), await k(":file b.png"));
+  assert.notEqual(await k(":file a.png"), await k(":file a.png :output-dir img"));
+});
+
+test(":results file passes the absolute path as `file` in each language; a :var file= wins", () => {
+  const v = withFile([["n", "3", "num"]], "/notes/x.png");
+  assert.equal(varsFor("sh", v), "n='3'\nfile='/notes/x.png'\n");
+  assert.equal(varsFor("python", v), 'n = 3\nfile = "/notes/x.png"\n');
+  assert.equal(varsFor("node", v), 'n = 3\nfile = "/notes/x.png"\n');
+  assert.equal(varsFor("ruby", v), "n = 3\nfile = '/notes/x.png'\n");
+  assert.equal(varsFor("perl", v), "$n = 3;\n$file = '/notes/x.png';\n");
+  assert.deepEqual(withFile([["file", "mine.png", "str"]], "/notes/x.png"), [["file", "mine.png", "str"]]);
 });
