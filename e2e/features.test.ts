@@ -2579,7 +2579,7 @@ describe("Run code blocks (babel)", () => {
     await answer("Run this sh block", "Run"); // the call has the same code, so it isn't asked again
     await find(".status .msg", "Ran 2 blocks");
     await browser.keys([Key.Ctrl, "s"]);
-    await fileMatches(join(d.notes, "calls.org"), (s) => s.includes("#+end_src\n\n#+RESULTS: hi\n: v1\n") && s.includes("#+CALL: hi(x=5)\n\n#+RESULTS: hi\n: v5"), "call result missing");
+    await fileMatches(join(d.notes, "calls.org"), (s) => s.includes("#+end_src\n\n#+RESULTS: hi\n: v1\n") && s.includes("#+CALL: hi(x=5)\n\n#+RESULTS:\n: v5"), "call result missing");
   });
 });
 
