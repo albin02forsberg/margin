@@ -72,6 +72,14 @@ test("decks: all, then notes and tags (own or inherited) A-Z", () => {
   assert.deepEqual(decks([card("x", null)]).map((d) => d.label), ["All", "a"]); // one note, no tags: nothing to pick
 });
 
+test("decks: notes labelled by path under the notes dir, folders collect nested notes", () => {
+  const at = (path: string, title: string): Card => ({ ...card(title, null), path });
+  const cs = [at("/n/work/ideas.org", "a"), at("/n/home/ideas.org", "b"), at("/n/books/fic/x.org", "c"), at("/n/books/y.org", "d"), at("/n/solo/z.org", "e")];
+  const ds = decks(cs, "/n");
+  assert.deepEqual(ds.map((d) => [d.label, d.cards.map((c) => c.title).join("")]), [["All", "abcde"], ["books/fic/x", "c"], ["books/y", "d"], ["home/ideas", "b"], ["solo/z", "e"], ["work/ideas", "a"], ["books/", "cd"]]);
+  assert.deepEqual(decks([at("C:\\n\\a\\b.org", "x"), at("C:\\n\\a\\c.org", "y")], "C:\\n").map((d) => d.label), ["All", "a/b", "a/c", "a/"]);
+});
+
 test("forecast: due now, new, tomorrow and the next 7 days by due date", () => {
   const cs = [card("old", "2026-10-01"), card("today", "2026-10-23"), card("new", null), card("new2", null), card("tmrw", "2026-10-24"), card("d7", "2026-10-30"), card("d8", "2026-10-31")];
   const f = forecast(cs, "2026-10-23");

@@ -63,15 +63,21 @@ export function cloze(body: string): Cloze | null {
 /** A set of cards to review: all of them, one note's or one tag's (own or inherited). */
 export type Deck = { label: string; cards: Card[] };
 
-/** "All", then each note (by file name) and each tag, A-Z. */
-export function decks(cards: Card[]): Deck[] {
-  const by = (key: (c: Card) => string[], label: (k: string) => string) => {
+/** "All", then each note (path under ROOT minus .org, else its file name), each folder (`books/`, only when
+ *  it holds 2+ notes) and each tag, A-Z. */
+export function decks(cards: Card[], root = ""): Deck[] {
+  const by = (key: (c: Card) => string[], label: (k: string) => string, keep = (_: Card[]) => true) => {
     const m = new Map<string, Card[]>();
     for (const c of cards) for (const k of key(c)) (m.get(k) ?? m.set(k, []).get(k)!).push(c);
-    return [...m].map(([k, cs]) => ({ label: label(k), cards: cs })).sort((a, b) => a.label.localeCompare(b.label));
+    return [...m].filter(([, cs]) => keep(cs)).map(([k, cs]) => ({ label: label(k), cards: cs })).sort((a, b) => a.label.localeCompare(b.label));
   };
-  const name = (p: string) => p.split(/[\\/]/).pop()!.replace(/\.org$/, "");
-  return [{ label: "All", cards }, ...by((c) => [c.path], name), ...by((c) => c.tags, (t) => `:${t}:`)];
+  const r = root.replace(/\\/g, "/").replace(/\/$/, "");
+  const rel = (p: string) => { p = p.replace(/\\/g, "/"); return r && p.startsWith(r + "/") ? p.slice(r.length + 1) : p.split("/").pop()!; };
+  const folders = (c: Card) => { const d = rel(c.path).split("/").slice(0, -1); return d.map((_, i) => d.slice(0, i + 1).join("/") + "/"); };
+  return [{ label: "All", cards },
+    ...by((c) => [c.path], (p) => rel(p).replace(/\.org$/, "")),
+    ...by(folders, (f) => f, (cs) => new Set(cs.map((c) => c.path)).size > 1),
+    ...by((c) => c.tags, (t) => `:${t}:`)];
 }
 
 /** Due-card counts by TODAY: scheduled ones due now, new ones (never reviewed), and ones due
