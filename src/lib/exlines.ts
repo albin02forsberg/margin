@@ -30,8 +30,28 @@ export function moveLines(lines: string[], a: number, b: number, dest: number): 
 }
 
 /** Copy lines A..B below line DEST (1-based, 0 = to the top). */
-export function copyLines(lines: string[], a: number, b: number, dest: number): LineEdit {
-  return { ...swap(lines, dest, dest, lines.slice(a, b + 1)), cursor: dest + b - a };
+export const copyLines = (lines: string[], a: number, b: number, dest: number) => insertLines(lines, dest, lines.slice(a, b + 1));
+
+/** Insert TEXT as lines below line DEST (1-based, 0 = at the top). */
+export function insertLines(lines: string[], dest: number, text: string[]): LineEdit {
+  return { ...swap(lines, dest, dest, text), cursor: dest + text.length - 1 };
+}
+
+/** `:r NOTE`: TEXT's lines without the file header (a leading `:PROPERTIES:` drawer, `#+` keyword lines) and the blank lines after it. */
+export function stripHeader(text: string): string[] {
+  const l = text.replace(/\r\n?/g, "\n").replace(/\n$/, "").split("\n");
+  let i = 0;
+  for (;;) {
+    if (/^\s*:PROPERTIES:\s*$/i.test(l[i] ?? "")) {
+      let j = i + 1;
+      while (j < l.length && !/^\s*:END:\s*$/i.test(l[j])) j++;
+      if (j >= l.length) break;
+      i = j + 1;
+    } else if (/^#\+/.test(l[i] ?? "")) i++;
+    else break;
+  }
+  while (i < l.length && !l[i].trim()) i++;
+  return l.slice(i);
 }
 
 /** Shift lines A..B right (DIR 1) or left (-1) by COUNT UNITs of indent; blank lines stay empty. Returns the new lines. */
