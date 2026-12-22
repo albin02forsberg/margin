@@ -1,8 +1,17 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { addDays, bury, capNew, cloze, decks, due, forecast, forecastLine, grade, propValue, type Card, type Cloze } from "./drill.ts";
+import { addDays, bury, capNew, cloze, decks, due, forecast, forecastLine, grade, propValue, shift, type Card, type Cloze } from "./drill.ts";
 
 const card = (title: string, d: string | null, interval: number | null = null, ease: number | null = null): Card => ({ path: "/n/a.org", line: 0, title, body: "x", tags: [], due: d, interval, ease });
+
+test("shift: grading a card moves only later cards of the same note", () => {
+  const at = (path: string, line: number): Card => ({ ...card("q", null), path, line });
+  const cs = [at("/n/a.org", 1), at("/n/a.org", 6), at("/n/b.org", 6), at("/n/a.org", 0)];
+  shift(cs, "/n/a.org", 1, 5);
+  assert.deepEqual(cs.map((c) => c.line), [1, 11, 6, 0]);
+  shift(cs, "/n/a.org", 1, 0);
+  assert.equal(cs[1].line, 11);
+});
 
 test("addDays: month and year boundaries", () => {
   assert.equal(addDays("2026-10-30", 3), "2026-11-02");

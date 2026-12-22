@@ -102,3 +102,8 @@ export function capNew(cards: Card[], introduced: number, limit: number) {
   const kept = cards.filter((c) => c.due || room-- > 0);
   return { cards: kept, held: cards.length - kept.length };
 }
+
+/** An edit at `line` of `path` changed the file's length by `delta`: move the later cards of that file with it. */
+export function shift(cards: Card[], path: string, line: number, delta: number) {
+  if (delta) for (const c of cards) if (c.path === path && c.line > line) c.line += delta;
+}

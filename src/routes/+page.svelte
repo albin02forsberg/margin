@@ -51,7 +51,7 @@
   import WhatsNew from "$lib/WhatsNew.svelte";
   import Rhythm from "$lib/Rhythm.svelte";
   import Activity from "$lib/Activity.svelte";
-  import { capNew, decks as drillDecks, due as drillDue, forecast as drillForecast, forecastLine, bury as drillBury, grade as drillGrade, propValue as drillProps, type Card } from "$lib/drill";
+  import { capNew, decks as drillDecks, due as drillDue, forecast as drillForecast, forecastLine, bury as drillBury, grade as drillGrade, propValue as drillProps, shift as drillShift, type Card } from "$lib/drill";
   import Projects from "$lib/Projects.svelte";
   import Ledger from "$lib/Ledger.svelte";
   import Habits from "$lib/Habits.svelte";
@@ -2655,12 +2655,18 @@
     const { n, skipped, edit: card } = await drill!.open(cards, async (c, g) => {
       // The file may have changed since the cards were collected: only grade the same heading.
       if ((await heading(c))?.title !== c.title) return flash(`Skipped "${c.title}": the note changed`), false;
+      const line = c.line, before = (await textOf(c.path)).split("\n").length;
       const ok = await recorded(() => edit(c, "prop", drillProps(drillGrade(c, g, today)))).then(() => true, (e) => (flash(`${e}`), false));
+      // The first grade adds property lines: keep the later cards of this note on their headings.
+      drillShift(all[0].cards, c.path, line, (await textOf(c.path)).split("\n").length - before);
       if (ok && !c.due && !seen.has(c)) seen.add(c), localStorage.setItem("drill-new", JSON.stringify({ date: today, n: ++introduced }));
       return ok;
     }, info, async (c) => {
       if ((await heading(c))?.title !== c.title) return flash(`Skipped "${c.title}": the note changed`), false;
-      return recorded(() => edit(c, "prop", drillBury(c, today)!)).then(() => true, (e) => (flash(`${e}`), false));
+      const before = (await textOf(c.path)).split("\n").length;
+      const ok = await recorded(() => edit(c, "prop", drillBury(c, today)!)).then(() => true, (e) => (flash(`${e}`), false));
+      drillShift(all[0].cards, c.path, c.line, (await textOf(c.path)).split("\n").length - before);
+      return ok;
     });
     if (n || skipped) flash(`Reviewed ${n} card${n === 1 ? "" : "s"}${skipped ? `, skipped ${skipped}` : ""}`);
     if (card) await openFile(card.path, card.line);
