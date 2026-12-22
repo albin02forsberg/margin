@@ -1,4 +1,4 @@
-// todo.txt / Todoist CSV task import (#1677): every task becomes an org heading in a new note
+// todo.txt / Todoist CSV (#1677) / Taskwarrior JSON (#1681) task import: every task becomes an org heading in a new note
 // <notes>/imported/<name>.org (`<name>-2.org`… on a re-run). The source is only read; the note is
 // created new, never written over.
 
@@ -26,7 +26,7 @@ struct Task {
 
 #[derive(Serialize, Default, Debug)]
 pub struct Summary {
-    /// `todo.txt` or `Todoist CSV`.
+    /// `todo.txt`, `Todoist CSV` or `Taskwarrior JSON`.
     pub format: String,
     pub tasks: usize,
     pub done: usize,
@@ -202,6 +202,95 @@ fn parse_todoist(rows: &[Vec<String>], today: NaiveDate, s: &mut Summary) -> Vec
     out
 }
 
+/// Taskwarrior `recur` (`weekly`, `2d`, `3wks`, `2mo`, `quarterly`…) as a strict `+2d` repeater; minutes,
+/// hours and `weekdays` don't map.
+fn taskwarrior_rec(s: &str) -> Option<String> {
+    static R: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(\d*)\s*(d|days?|w|wks?|weeks?|mo|mos|months?|q|qtrs?|quarters?|y|yrs?|years?)$").unwrap());
+    let s = s.trim().to_ascii_lowercase();
+    let (n, unit) = match s.as_str() {
+        "daily" | "day" => (1, 'd'),
+        "weekly" | "week" => (1, 'w'),
+        "biweekly" | "fortnight" => (2, 'w'),
+        "monthly" | "month" => (1, 'm'),
+        "bimonthly" => (2, 'm'),
+        "quarterly" | "quarter" => (3, 'm'),
+        "yearly" | "annual" | "year" => (1, 'y'),
+        "biannual" | "biyearly" => (2, 'y'),
+        _ => {
+            let c = R.captures(&s)?;
+            let n: u32 = if c[1].is_empty() { 1 } else { c[1].parse().ok()? };
+            match c[2].as_bytes()[0] {
+                b'q' => (n.checked_mul(3)?, 'm'),
+                b'd' => (n, 'd'),
+                b'w' => (n, 'w'),
+                b'm' => (n, 'm'),
+                _ => (n, 'y'),
+            }
+        }
+    };
+    (n > 0).then(|| format!("+{n}{unit}"))
+}
+
+/// A Taskwarrior export (`task export`: a JSON array, or one object per line from older versions). Its UTC
+/// dates (`20260105T100000Z`) are shown in TZ; local midnight is a plain date. Deleted tasks and recurring
+/// templates are skipped (each pending instance carries the `recur`), as are unknown statuses.
+fn parse_taskwarrior<Tz: chrono::TimeZone>(text: &str, tz: &Tz, s: &mut Summary) -> Result<Vec<Task>, String> {
+    use serde_json::Value;
+    let text = text.trim_start_matches('\u{feff}').trim();
+    let items: Vec<Value> = if text.starts_with('[') {
+        serde_json::from_str(text).map_err(|e| format!("not a Taskwarrior JSON export: {e}"))?
+    } else {
+        let lines = text.lines().map(|l| l.trim().trim_end_matches(',')).filter(|l| !l.is_empty());
+        lines.map(|l| serde_json::from_str(l).map_err(|e| format!("not a Taskwarrior JSON export: {e}"))).collect::<Result<_, _>>()?
+    };
+    let at = |v: &Value| {
+        let t = chrono::NaiveDateTime::parse_from_str(v.as_str()?, "%Y%m%dT%H%M%SZ").ok()?;
+        let t = tz.from_utc_datetime(&t).naive_local();
+        Some((t.date(), Some(t.time()).filter(|t| *t != NaiveTime::MIN)))
+    };
+    let mut out = vec![];
+    for v in &items {
+        let todo = match v["status"].as_str() {
+            Some("pending" | "waiting") => true,
+            Some("completed") => false,
+            _ => {
+                s.skipped += 1;
+                continue;
+            }
+        };
+        let mut t = Task { level: 1, todo: Some(todo), title: v["description"].as_str().unwrap_or("").trim().to_string(), ..Default::default() };
+        t.pri = match v["priority"].as_str() { Some("H") => Some('A'), Some("M") => Some('B'), Some("L") => Some('C'), _ => None };
+        let project = v["project"].as_str().map(|p| p.replace('.', "_"));
+        for x in v["tags"].as_array().into_iter().flatten().filter_map(Value::as_str).chain(project.as_deref()) {
+            for x in crate::highlights::org_tags(x) {
+                if !t.tags.contains(&x) {
+                    t.tags.push(x);
+                }
+            }
+        }
+        if !todo {
+            t.closed = at(&v["end"]).map(|d| d.0);
+        }
+        t.created = at(&v["entry"]).map(|d| d.0);
+        let recur = v["recur"].as_str();
+        let rep = recur.and_then(taskwarrior_rec);
+        let (due, sch) = (at(&v["due"]), at(&v["scheduled"]));
+        let r = |on: bool| if on { rep.as_deref().unwrap_or("") } else { "" };
+        t.deadline = due.map(|d| stamp(d, r(true)));
+        t.scheduled = sch.map(|d| stamp(d, r(due.is_none())));
+        if let Some((d, tm)) = at(&v["wait"]) {
+            t.body.push(format!("Wait: {}{}", d.format("%Y-%m-%d %a"), tm.map_or(String::new(), |t| t.format(" %H:%M").to_string())));
+        }
+        if let (Some(r), false) = (recur, rep.is_some() && (due.is_some() || sch.is_some())) {
+            t.body.push(format!("Repeat: {r}"));
+        }
+        let notes = v["annotations"].as_array().into_iter().flatten().filter_map(|a| a["description"].as_str());
+        t.body.extend(notes.flat_map(str::lines).filter(|l| !l.trim().is_empty()).map(str::to_string));
+        push(&mut out, t, s);
+    }
+    Ok(out)
+}
+
 /// Count T into S and keep it, unless its title is empty.
 fn push(out: &mut Vec<Task>, t: Task, s: &mut Summary) {
     if t.title.is_empty() {
@@ -236,7 +325,7 @@ fn render(t: &Task, todo: &str, done: &str) -> String {
     s
 }
 
-/// Import the todo.txt or Todoist CSV file SRC into NOTES/imported/<name>.org, headings using the first of
+/// Import the todo.txt, Todoist CSV or Taskwarrior JSON file SRC into NOTES/imported/<name>.org, headings using the first of
 /// TODO/DONE keywords; TODAY anchors Todoist `every …` dates. DRY only reports. The caller holds the note-write lock.
 pub fn import(src: &Path, notes: &Path, todo: &[String], done: &[String], today: NaiveDate, dry: bool) -> Result<Summary, String> {
     if !src.is_absolute() || !src.is_file() {
@@ -248,8 +337,15 @@ pub fn import(src: &Path, notes: &Path, todo: &[String], done: &[String], today:
     let text = std::fs::read_to_string(src).map_err(|e| format!("{}: {e}", src.display()))?;
     let rows = crate::ledger::csv_rows(text.lines().next().unwrap_or(""), ',');
     let todoist = rows.first().is_some_and(|h| ["TYPE", "CONTENT"].iter().all(|n| h.iter().any(|c| c.trim().eq_ignore_ascii_case(n))));
-    let mut s = Summary { format: if todoist { "Todoist CSV" } else { "todo.txt" }.into(), ..Default::default() };
-    let tasks = if todoist { parse_todoist(&crate::ledger::csv_rows(&text, ','), today, &mut s) } else { parse_todotxt(&text, &mut s) };
+    let json = text.trim_start_matches('\u{feff}').trim_start().starts_with(['[', '{']);
+    let mut s = Summary { format: if json { "Taskwarrior JSON" } else if todoist { "Todoist CSV" } else { "todo.txt" }.into(), ..Default::default() };
+    let tasks = if json {
+        parse_taskwarrior(&text, &chrono::Local, &mut s)?
+    } else if todoist {
+        parse_todoist(&crate::ledger::csv_rows(&text, ','), today, &mut s)
+    } else {
+        parse_todotxt(&text, &mut s)
+    };
     let stem = src.file_stem().map(|x| x.to_string_lossy().into_owned()).unwrap_or_default();
     let slug = Some(crate::notes::slug(&stem)).filter(|s| !s.is_empty()).unwrap_or_else(|| "tasks".into());
     let dir = notes.join("imported");
@@ -341,6 +437,54 @@ project,Odd,,,,,,,,,\n";
 ** Ideas\n\
 *** NEXT [#B] Write post\nDEADLINE: <2026-01-12 Mon +1w>\n"
         );
+    }
+
+    const TASKWARRIOR: &str = r#"[
+{"uuid":"a","status":"pending","description":"Call mom","priority":"H","project":"Home.Family","tags":["phone","Big-Ideas"],"entry":"20260101T090000Z","due":"20260105T100000Z","annotations":[{"entry":"20260102T090000Z","description":"*urgent* ask about dinner"}]},
+{"uuid":"b","status":"completed","description":"File taxes","priority":"L","entry":"20260101T000000Z","end":"20260103T230000Z"},
+{"uuid":"c","status":"deleted","description":"Old thing"},
+{"uuid":"d","status":"recurring","description":"Water plants","recur":"weekly","due":"20260106T230000Z"},
+{"uuid":"e","status":"pending","parent":"d","description":"Water plants","recur":"weekly","due":"20260106T230000Z","wait":"20260105T230000Z"},
+{"uuid":"f","status":"waiting","description":"Renew passport","recur":"weekdays","scheduled":"20260201T230000Z"},
+{"uuid":"g","status":"pending","description":"  "},
+{"uuid":"h","status":"pending","description":"Stretch","recur":"2d"}
+]"#;
+
+    #[test]
+    fn taskwarrior_maps_status_dates_tags_and_recurrence() {
+        let tz = chrono::FixedOffset::east_opt(3600).unwrap();
+        let mut s = Summary::default();
+        let tasks = parse_taskwarrior(TASKWARRIOR, &tz, &mut s).unwrap();
+        assert_eq!((s.tasks, s.done, s.dated, s.priorities, s.skipped), (5, 1, 3, 2, 3));
+        let out: String = tasks.iter().map(|t| render(t, "NEXT", "FIN")).collect();
+        assert_eq!(
+            out,
+            "* NEXT [#A] Call mom :phone:BigIdeas:Home_Family:\nDEADLINE: <2026-01-05 Mon 11:00>\n:PROPERTIES:\n:CREATED: [2026-01-01 Thu]\n:END:\n *urgent* ask about dinner\n\
+* FIN [#C] File taxes\nCLOSED: [2026-01-04 Sun]\n:PROPERTIES:\n:CREATED: [2026-01-01 Thu]\n:END:\n\
+* NEXT Water plants\nDEADLINE: <2026-01-07 Wed +1w>\nWait: 2026-01-06 Tue\n\
+* NEXT Renew passport\nSCHEDULED: <2026-02-02 Mon>\nRepeat: weekdays\n\
+* NEXT Stretch\nRepeat: 2d\n"
+        );
+        let kw = crate::org::Kw { todo: vec!["NEXT".into()], done: vec!["FIN".into()] };
+        let h = crate::org::parse(Path::new("/n/tw.org"), &out, &kw).headlines;
+        assert_eq!(h.iter().map(|h| h.keyword.as_deref().unwrap_or("")).collect::<Vec<_>>(), ["NEXT", "FIN", "NEXT", "NEXT", "NEXT"]);
+        assert_eq!((h[0].priority.as_deref(), h[0].deadline.is_some(), h[1].closed.is_some(), h[3].scheduled.is_some()), (Some("A"), true, true, true));
+        for (r, want) in [("daily", Some("+1d")), ("biweekly", Some("+2w")), ("quarterly", Some("+3m")), ("3wks", Some("+3w")), ("2mo", Some("+2m")), ("1y", Some("+1y")), ("2q", Some("+6m")), ("5min", None), ("1m", None), ("0d", None)] {
+            assert_eq!(taskwarrior_rec(r).as_deref(), want, "{r}");
+        }
+    }
+
+    #[test]
+    fn taskwarrior_json_lines_import_and_bad_json() {
+        let d = tmp("tw");
+        let lines = "{\"status\":\"pending\",\"description\":\"One\"},\n{\"status\":\"completed\",\"description\":\"Two\"}\n";
+        let (s, out) = run(&d, "export.json", lines, false);
+        assert_eq!((s.format.as_str(), s.tasks, s.done, s.file.as_str()), ("Taskwarrior JSON", 2, 1, "imported/export.org"));
+        assert_eq!(out, "#+title: export\n\n* NEXT One\n* FIN Two\n");
+        let src = d.join("bad.json");
+        std::fs::write(&src, "[{\"status\":").unwrap();
+        assert!(import(&src, &d.join("notes"), &[], &[], NaiveDate::from_ymd_opt(2026, 1, 1).unwrap(), false).unwrap_err().contains("Taskwarrior"));
+        assert!(!d.join("notes/imported/bad.org").exists());
     }
 
     #[test]

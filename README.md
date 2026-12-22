@@ -1616,8 +1616,9 @@ name takes the first in sorted order), else stay as
 
 ### Importing tasks
 
-**Tasks: import from todo.txt / Todoist CSV (preview first)…** asks for a `todo.txt` file or a
-Todoist project CSV export (recognized by its `TYPE` and `CONTENT` columns), shows how many tasks it
+**Tasks: import from todo.txt / Todoist CSV / Taskwarrior JSON (preview first)…** asks for a `todo.txt`
+file, a Todoist project CSV export (recognized by its `TYPE` and `CONTENT` columns) or a Taskwarrior
+`task export` file (a JSON array or one object per line), shows how many tasks it
 holds (done, with dates, with priorities, skipped) and on *Import* writes them to a new note
 `imported/<file name>.org` (a second import gets `<name>-2.org`; nothing is ever overwritten, and the
 source file is only read). Tasks use your first TODO and DONE keyword. From todo.txt: `(A)` / `pri:A`
@@ -1631,6 +1632,15 @@ Monday (today if it is one), `tomorrow`, `mon`, `next fri 9am` and the other wor
 read a plain date, and descriptions and notes the heading's text.
 Dates and recurrences that don't map (`due:someday`, `every weekday`, `every 3rd`, business days) are kept as a
 `Due:` / `Repeat:` line under the task.
+
+From Taskwarrior: pending and waiting tasks become TODO, completed ones DONE with `CLOSED:` from their
+end date; deleted tasks are skipped, and so is a recurring task's template (its pending instances are
+imported). Priority H/M/L becomes `[#A]`/`[#B]`/`[#C]`, tags and the project (dots become `_`) heading
+tags, `due` a `DEADLINE:`, `scheduled` a `SCHEDULED:`, `wait` a `Wait:` line, `entry` a `:CREATED:`
+property and annotations the heading's text. Dates are converted from UTC to your local time. `recur`
+(`daily`, `weekly`, `biweekly`, `monthly`, `quarterly`, `yearly`, `3d`, `2wks`, `2mo`…) becomes a
+strict repeater on the deadline (or scheduled date); what doesn't map (`weekdays`, hours, minutes)
+stays a `Repeat:` line.
 
 ### Importing highlights
 
