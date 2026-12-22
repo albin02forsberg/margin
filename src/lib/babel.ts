@@ -546,20 +546,20 @@ export const jobArgs = (text: string, job: Pick<Job, "src" | "inline">, note = n
 /** What Ctrl+Enter at POS runs: the src block there, the block a `#+CALL:` line or an inline `call_name()` names (its
  *  arguments override the block's `:var`s), or an inline `src_lang{}`; a dependency without results comes first
  *  (`need`). Null when POS is in none of them. */
-export function babelJob(text: string, pos: number, dir = ""): Job | { need: Job } | { error: string } | null {
+export function babelJob(text: string, pos: number, dir = "", note = noteArgs(text)): Job | { need: Job } | { error: string } | null {
   const here = srcAt(text, pos), call = here ? null : callAt(text, pos), il = here || call ? null : inlineAt(text, pos);
   if (!here && !call && !il) return null;
   const ic = il && "name" in il ? il : null, name = here ? nameAbove(text, here.from) : call?.name ?? ic?.name ?? "";
   const src = here ?? (il && "lang" in il ? { lang: il.lang, code: il.code, indent: "", from: il.from, end: il.to, inline: true } : named(text, name)?.src);
   if (!src) return { error: `No code block named “${name}” in this note.` };
-  const inline = il ? { from: il.from, to: il.to, head: il.head } : undefined, j = jobOf(text, src, name, call?.args ?? ic?.args ?? [], [], dir, inline);
+  const inline = il ? { from: il.from, to: il.to, head: il.head } : undefined, j = jobOf(text, src, name, call?.args ?? ic?.args ?? [], [], dir, inline, undefined, note);
   return "src" in j ? { ...j, at: inline ? { indent: "", end: inline.to } : call ?? src, name: here ? name : "", ...(inline && { inline }) } : j;
 }
 
 /** The run of block SRC (NAME: its name or "") with CALL arguments over its `:var`s (STACK: names being resolved,
  *  see `resolveVars`), its results under SRC. SELF: a `:post` result, the value of each argument written `*this*`. */
-function jobOf(text: string, src: Src, name: string, call: [string, string][], stack: string[], dir: string, inline?: Job["inline"], self?: string): Job | { need: Job } | { error: string } {
-  const note = noteArgs(text), args = jobArgs(text, { src, inline }, note), st = name ? [...stack, name] : stack;
+function jobOf(text: string, src: Src, name: string, call: [string, string][], stack: string[], dir: string, inline?: Job["inline"], self?: string, note = noteArgs(text)): Job | { need: Job } | { error: string } {
+  const args = jobArgs(text, { src, inline }, note), st = name ? [...stack, name] : stack;
   const pairs = new Map(parseVars(args.var ?? ""));
   for (const [k, v] of call) pairs.set(k, v);
   const mine = self == null ? [] : [...pairs].flatMap(([k, v]) => (v === "*this*" ? [k] : []));
@@ -578,7 +578,7 @@ function jobOf(text: string, src: Src, name: string, call: [string, string][], s
  *  the arguments over its `:var`s, an argument `*this*` being the result (a bare `*this*` binds `this`); a table result
  *  is a table `:var`, a number a number, as org-babel passes `*this*`. CHAIN: the blocks already in this run (the
  *  first, then earlier `:post`s), so naming one again is a cycle. A `:var` of it without results stops it too. */
-export function postJob(text: string, spec: string, output: string, chain: string[], dir = ""): Job | { error: string } {
+export function postJob(text: string, spec: string, output: string, chain: string[], dir = "", note = noteArgs(text)): Job | { error: string } {
   const m = /^\s*([^\s(]+)\s*(?:\((.*)\))?\s*$/.exec(spec), name = m?.[1] ?? "";
   if (!m) return { error: `:post ${spec.trim()}: not a block call; the result is the block's own.` };
   if (chain.includes(name)) return { error: `:post ${name} is a cycle (${[...chain, name].join(" → ")}); the result is the block's own.` };
@@ -586,7 +586,7 @@ export function postJob(text: string, spec: string, output: string, chain: strin
   if (!src) return { error: `:post ${name}: no code block named “${name}” in this note; the result is the block's own.` };
   const args = parseVars(m[2] ?? "");
   if (/(^|,)\s*\*this\*\s*(,|$)/.test(m[2] ?? "")) args.push(["this", "*this*"]);
-  const j = jobOf(text, src, name, args, chain, dir, undefined, output.replace(/\n+$/, ""));
+  const j = jobOf(text, src, name, args, chain, dir, undefined, output.replace(/\n+$/, ""), note);
   if ("need" in j) return { error: `:post ${name}: “${j.need.name}” has no results yet; run it first. The result is the block's own.` };
   return "error" in j ? { error: j.error.replace(/nothing ran\.$/, "the result is the block's own.") } : j;
 }
