@@ -622,9 +622,12 @@
   }
 
   /** Files handed over on the command line (`margin note.org:12`); ones outside the notes dirs can't be loaded. */
-  async function openPaths(fs: { path: string; line: number | null; ok: boolean }[]) {
+  /** Files from the command line and margin:// links (`{id}` or a bad link's `{error}`, #1630). */
+  async function openPaths(fs: { path: string; line: number | null; ok: boolean; id?: string; error?: string }[]) {
     for (const f of fs) {
-      if (f.ok) await openFile(f.path, f.line ?? undefined).catch((e) => flash(`⚠ ${e}`));
+      if (f.error) flash(`⚠ ${f.error}`);
+      else if (f.id) await openId(f.id);
+      else if (f.ok) await openFile(f.path, f.line ?? undefined).catch((e) => flash(`⚠ ${e}`));
       else flash(`${niceName(f.path)} is outside your notes folder`);
     }
   }
@@ -1377,13 +1380,14 @@
     return n;
   }
 
-  /** Copy an `[[id:…][Heading]]` link to the heading at LOC, adding an :ID: property when it has none. */
-  async function copyHeadingLink(loc: Loc) {
+  /** Copy an `[[id:…][Heading]]` link (DEEP: a `margin://open?id=…` link for other apps) to the heading
+   *  at LOC, adding an :ID: property when it has none. */
+  async function copyHeadingLink(loc: Loc, deep = false) {
     let id = "", title = "";
     await toFile(loc.path, async (text) => { const [t, i, ti] = await call<[string, string, string]>("notes_heading_id", { text, line: loc.line }); id = i; title = ti; return t; });
     try {
-      await navigator.clipboard.writeText(`[[id:${id}][${(title || loc.path.split("/").pop()!).replace(/\]/g, ")")}]]`);
-      flash(`Copied link to ${title || "note"}`);
+      await navigator.clipboard.writeText(deep ? `margin://open?id=${encodeURIComponent(id)}` : `[[id:${id}][${(title || loc.path.split("/").pop()!).replace(/\]/g, ")")}]]`);
+      flash(`Copied ${deep ? "margin:// " : ""}link to ${title || "note"}`);
     } catch { flash("Couldn't copy to the clipboard."); }
   }
 
@@ -2344,14 +2348,16 @@
     return !!f;
   }
 
+  /** Open the note or heading with `:ID:` ID. */
+  async function openId(id: string) {
+    const n = (await call<NoteNode[]>("notes_nodes")).find((n) => n.id === id);
+    return n ? openFile(n.path, n.line) : flash(`No note with id:${id}`);
+  }
+
   async function followLink(target = ed.linkAtCursor(view)) {
     if (!target) return followFootnote() || flash("No link here.");
     target = expandLink(target, linkAbbrevs(view.state.doc.toString()));
-    if (target.startsWith("id:")) {
-      const nodes: NoteNode[] = await call("notes_nodes");
-      const n = nodes.find((n) => n.id === target.slice(3));
-      return n ? openFile(n.path, n.line) : flash(`No note with ${target}`);
-    }
+    if (target.startsWith("id:")) return openId(target.slice(3));
     if (/^https?:\/\//.test(target)) return openUrl(target);
     // A bare `[[Goals]]` is a fuzzy link into this note first (anchor, #+NAME, heading), a file otherwise.
     const fz = fuzzyTarget(view.state.doc.toString(), target, [...(kw().todo ?? []), ...(kw().done ?? [])]);
@@ -4078,6 +4084,10 @@
     { label: "Note: copy link to heading at cursor", leader: "n w", run: () => act(async () => {
       if (!inFile()) return flash("Open a note first.");
       await copyHeadingLink({ path: tab.path!, line: curLine0() });
+    }) },
+    { label: "Note: copy margin:// link to heading at cursor (for other apps)", run: () => act(async () => {
+      if (!inFile()) return flash("Open a note first.");
+      await copyHeadingLink({ path: tab.path!, line: curLine0() }, true);
     }) },
     { label: "Today's journal", keys: ["Ctrl+J"], leader: "j", run: () => journal() },
     { label: "Note: extract heading at cursor into a new note, leaving a link", leader: "n x", run: () => act(extractNote) },

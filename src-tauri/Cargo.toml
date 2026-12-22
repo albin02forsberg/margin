@@ -79,7 +79,9 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-updater = "2"
 tauri-plugin-global-shortcut = "2"
-tauri-plugin-single-instance = "2"
+# margin:// links (#1630); single-instance hands a second launch's URL to the deep-link plugin.
+tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
+tauri-plugin-deep-link = "2"
 tauri-plugin-notification = "2"
 user-idle = "0.6"
 # The built-in activity watcher's active window (#175): X11, Windows, macOS, KDE and Hyprland Wayland.

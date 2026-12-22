@@ -383,6 +383,14 @@ key in your desktop's settings instead: it opens the same form in the running ap
 or starts Margin with it. Only files under the notes, data or config folders open; others
 show a toast.
 
+**`margin://` links** open notes from other apps (a browser, a task manager, a calendar
+event): `margin://open?file=projects/margin.org&line=42` opens a note by its path inside
+the notes folder (`line` is optional and 1-based; absolute paths and `..` are refused), and
+`margin://open?id=…` opens the note or heading with that `:ID:`. Palette → *Note: copy
+margin:// link to heading at cursor* copies the second form (adding an `:ID:` when the
+heading has none). The scheme is registered by the installers (macOS app, deb, rpm, Windows);
+an AppImage registers it itself when it starts.
+
 ## Tasks (Today / Tasks views)
 
 `j`/`k` move, `x` done, `s` schedule, `d` due date, `p` priority, `t` status,
@@ -785,7 +793,7 @@ Vim keys everywhere. `:set number` / `:set relativenumber` (`nu` / `rnu`) show l
 | Space n f | Show this file in the system file manager (any open file: a note, `config.toml`, the time log) |
 | Space n V | Note history: the last 100 git commits that touched this note (renames followed), with when and +/− lines; pick one to see its diff against the editor, then `r`/`Enter` restores it as a normal edit (`u` undoes, nothing is written behind your back) or `c` copies its text. Needs the notes folder in a git repo |
 | Space n y | Copy this file's full path to the clipboard |
-| Space n w | Copy an `[[id:…][Heading]]` link to the heading at the cursor (adds an `:ID:` to it if missing) |
+| Space n w | Copy an `[[id:…][Heading]]` link to the heading at the cursor (adds an `:ID:` to it if missing); Palette → *Note: copy margin:// link…* copies a `margin://open?id=…` link for other apps instead |
 | Space n x | Extract the heading at the cursor into a new note in the same folder, like `org-roam-extract-subtree`: its text and children move there (children become top-level headings), titled after the heading without keyword, priority, tags or `[n/m]` cookie; the heading stays with its dates and drawers (an `:ID:` keeps resolving) and gets an `[[id:]]` link to the note. Space n u puts the text back (the new note stays) |
 | Space n q | Lock the heading at the cursor: its body (sub-headings, dates and drawers included) is encrypted on disk with a passphrase (argon2id + ChaCha20-Poly1305) and the heading gets `:crypt:`; the note shows a folded "locked" line (a heading tagged `:crypt:` whose body isn't locked shows "not locked · Space n q"), and search, export, AI and the semantic index skip it. A lost passphrase can't be recovered. Before the first lock of a note, a copy of it as it was is kept on this computer only (`crypt-backup/` in the app's local data folder, never synced); text a git backup already committed stays in that history. To change a locked body, edit it in Space n Q's tab and save |
 | Space n Q | Read or edit the locked heading at the cursor: the decrypted text opens in its own tab, never in the note itself, so autosave and backups can't write it. `:w` / Ctrl+S there encrypts the edited text back into the heading, which the tab follows while you edit the note around it (nothing is written if the note changed on disk, the heading was deleted or no longer holds the text the tab opened with); nothing else saves it, and closing it with unsaved edits asks first. The passphrase stays in memory until it goes unused for `idle_threshold_minutes` or the window hides to the tray; then the decrypted tabs close too, unsaved edits included (also on `idle_threshold_minutes` without input, and when the note's tab is closed; `0` turns idle re-lock off) |
