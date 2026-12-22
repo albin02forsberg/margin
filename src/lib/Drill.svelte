@@ -7,6 +7,7 @@
   let active = $state(false);
   let queue = $state<Card[]>([]);
   let shown = $state(false);
+  let info = $state(""); // the deck and its forecast
   let done = $state(0);
   let box = $state<HTMLElement>();
   let prevFocus: HTMLElement | null = null;
@@ -18,10 +19,10 @@
 
   export const isOpen = () => active;
 
-  /** Review CARDS; GRADE saves one (false: skip the card). Resolves with the number graded. */
-  export async function open(cards: Card[], grade: (c: Card, g: Grade) => Promise<boolean>): Promise<number> {
+  /** Review CARDS; GRADE saves one (false: skip the card); ABOUT is shown under the header. Resolves with the number graded. */
+  export async function open(cards: Card[], grade: (c: Card, g: Grade) => Promise<boolean>, about = ""): Promise<number> {
     prevFocus = document.activeElement as HTMLElement | null;
-    [queue, shown, done, onGrade, active] = [[...cards], false, 0, grade, true];
+    [queue, shown, done, onGrade, info, active] = [[...cards], false, 0, grade, about, true];
     await tick();
     box?.focus();
     return new Promise((r) => (closed = r));
@@ -58,6 +59,7 @@
   <div class="backdrop" onmousedown={close} role="presentation"></div>
   <div class="dialog" bind:this={box} onkeydown={key} role="dialog" aria-label="Flashcard review" tabindex="-1">
     <h2>Review · {queue.length} left</h2>
+    {#if info}<p class="info">{info}</p>{/if}
     <div class="q">{queue[0].title}</div>
     {#if parts}
       <div class="a">{#each parts as p}{#if typeof p === "string"}{p}{:else if shown}<mark>{p.answer}</mark>{:else}<span class="gap">[{p.hint ?? "..."}]</span>{/if}{/each}</div>
@@ -84,6 +86,7 @@
     border-radius: var(--r); box-shadow: var(--pshadow); padding: 18px 20px; outline: none; box-sizing: border-box;
   }
   h2 { margin: 0 0 var(--s3); font-size: var(--fs-md); color: var(--dim); font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; }
+  .info { margin: calc(-1 * var(--s2)) 0 var(--s3); color: var(--dim); font-size: var(--fs-xs); }
   .q { font-size: var(--fs-lg, 1.2em); font-weight: 600; }
   .a { margin-top: var(--s3); padding-top: var(--s3); border-top: 1px solid var(--border); white-space: pre-wrap; font-family: var(--mono); max-height: 50vh; overflow: auto; }
   mark { background: var(--accent); color: var(--bg); border-radius: 3px; padding: 0 2px; }

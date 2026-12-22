@@ -165,8 +165,11 @@ month calendar shows both on their day (🎂 / 💍), apart from the task counts
 
 **Flashcards** — tag a heading `:drill:` and it becomes a card: the title is the question, its
 own text (below any planning line and drawers, subheadings excluded) the answer. `Space n d`
-reviews the due cards across all notes: `Space`/`Enter` shows the answer, then `1`–`4` grades it
-(again / hard / good / easy; "again" comes back later in the session). Scheduling is a simple
+asks for a deck, which can be all cards, one note's, or one tag's (own or inherited from a parent or
+`#+filetags`), each listed with its due and total counts. The picker is skipped when all the cards are in one
+untagged note. It then reviews that deck's due cards: `Space`/`Enter` shows the answer, then `1`–`4` grades it
+(again / hard / good / easy; "again" comes back later in the session). A line under the header shows
+the deck's forecast: due now, new (never reviewed), due tomorrow, and due in the next 7 days. Scheduling is a simple
 SM-2 variant stored in the card's drawer (`:DRILL_DUE:`, `:DRILL_INTERVAL:` in days,
 `:DRILL_EASE:`), so it stays plain text; cards under `:ARCHIVE:` are skipped and `Space n u`
 undoes the last grade. Cloze cards: write the fact once in the card's text and wrap what to

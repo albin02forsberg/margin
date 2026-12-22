@@ -2335,6 +2335,8 @@ pub struct Card {
     pub line: usize,
     pub title: String,
     pub body: String,
+    /// Own and inherited tags (`#+filetags`, parents) but `drill`: the decks it belongs to.
+    pub tags: Vec<String>,
     /// `:DRILL_DUE:`, `:DRILL_INTERVAL:` (days), `:DRILL_EASE:`; None on a new card.
     pub due: Option<NaiveDate>,
     pub interval: Option<u32>,
@@ -2372,6 +2374,7 @@ pub fn drill_cards(files: &[Arc<OrgFile>]) -> Vec<Card> {
             let p = |k: &str| props.get(k).map(String::as_str);
             out.push(Card {
                 path: f.path.clone(), line: h.line, title: h.title.clone(), body,
+                tags: h.tags.iter().chain(&h.inherited).filter(|t| *t != "drill").cloned().collect(),
                 due: p("DRILL_DUE").and_then(|s| s.parse().ok()),
                 interval: p("DRILL_INTERVAL").and_then(|s| s.parse().ok()),
                 ease: p("DRILL_EASE").and_then(|s| s.parse().ok()).filter(|e: &f64| e.is_finite()),
@@ -3200,13 +3203,14 @@ mod tests {
 
     #[test]
     fn drill_cards_reads_tagged_headings() {
-        let text = "* What is 2+2? :drill:\nSCHEDULED: <2026-10-01 Thu>\n:PROPERTIES:\n:DRILL_DUE: 2026-10-20\n:DRILL_INTERVAL: 6\n:DRILL_EASE: 2.36\n:END:\n:LOGBOOK:\nx\n:END:\n4\n\n** sub\nnot the answer\n\
-                    * New :drill:\nfresh\n* Empty :drill:\n:PROPERTIES:\n:DRILL_EASE: nan\n:END:\n* Plain\nno\n* Old :ARCHIVE:\n** Gone :drill:\nx\n";
+        let text = "#+filetags: :math:\n* What is 2+2? :drill:\nSCHEDULED: <2026-10-01 Thu>\n:PROPERTIES:\n:DRILL_DUE: 2026-10-20\n:DRILL_INTERVAL: 6\n:DRILL_EASE: 2.36\n:END:\n:LOGBOOK:\nx\n:END:\n4\n\n** sub\nnot the answer\n\
+                    * New :drill:lang:\nfresh\n* Empty :drill:\n:PROPERTIES:\n:DRILL_EASE: nan\n:END:\n* Plain\nno\n* Old :ARCHIVE:\n** Gone :drill:\nx\n";
         let files = [Arc::new(parse(Path::new("/n/d.org"), text, &kw()))];
         let c = drill_cards(&files);
-        assert_eq!(c.iter().map(|c| (c.title.as_str(), c.body.as_str(), c.line)).collect::<Vec<_>>(), [("What is 2+2?", "4", 0), ("New", "fresh", 14)]);
+        assert_eq!(c.iter().map(|c| (c.title.as_str(), c.body.as_str(), c.line)).collect::<Vec<_>>(), [("What is 2+2?", "4", 1), ("New", "fresh", 15)]);
         assert_eq!((c[0].due, c[0].interval, c[0].ease), ("2026-10-20".parse().ok(), Some(6), Some(2.36)));
         assert_eq!((c[1].due, c[1].interval, c[1].ease), (None, None, None));
+        assert_eq!((c[0].tags.clone(), c[1].tags.clone()), (vec!["math".to_string()], vec!["lang".to_string(), "math".to_string()]));
         let plain = Arc::new(parse(Path::new("/n/p.org"), "* Plain\nbody\n", &kw()));
         let both = [plain, files[0].clone()];
         assert_eq!(drill_cards(&both).len(), 2);

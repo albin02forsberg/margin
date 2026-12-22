@@ -1,5 +1,5 @@
 /** A `:drill:` heading from the backend's `drill_cards`; due/interval/ease are null on a new card. */
-export type Card = { path: string; line: number; title: string; body: string; due: string | null; interval: number | null; ease: number | null };
+export type Card = { path: string; line: number; title: string; body: string; tags: string[]; due: string | null; interval: number | null; ease: number | null };
 export type Grade = 1 | 2 | 3 | 4; // again, hard, good, easy
 
 /** "YYYY-MM-DD" N days after DAY (calendar days, no time zone drift). */
@@ -59,3 +59,28 @@ export function cloze(body: string): Cloze | null {
   }
   return found ? out : null;
 }
+
+/** A set of cards to review: all of them, one note's or one tag's (own or inherited). */
+export type Deck = { label: string; cards: Card[] };
+
+/** "All", then each note (by file name) and each tag, A-Z. */
+export function decks(cards: Card[]): Deck[] {
+  const by = (key: (c: Card) => string[], label: (k: string) => string) => {
+    const m = new Map<string, Card[]>();
+    for (const c of cards) for (const k of key(c)) (m.get(k) ?? m.set(k, []).get(k)!).push(c);
+    return [...m].map(([k, cs]) => ({ label: label(k), cards: cs })).sort((a, b) => a.label.localeCompare(b.label));
+  };
+  const name = (p: string) => p.split(/[\\/]/).pop()!.replace(/\.org$/, "");
+  return [{ label: "All", cards }, ...by((c) => [c.path], name), ...by((c) => c.tags, (t) => `:${t}:`)];
+}
+
+/** Due-card counts by TODAY: scheduled ones due now, new ones (never reviewed), and ones due
+ *  tomorrow and in the next 7 days (tomorrow included). */
+export function forecast(cards: Card[], today: string) {
+  const [tomorrow, week] = [addDays(today, 1), addDays(today, 7)];
+  const n = (f: (d: string) => boolean) => cards.filter((c) => c.due && f(c.due)).length;
+  return { due: n((d) => d <= today), new: cards.filter((c) => !c.due).length, tomorrow: n((d) => d === tomorrow), week: n((d) => d > today && d <= week) };
+}
+
+/** "Due now 3 · new 2 · tomorrow 1 · next 7 days 4". */
+export const forecastLine = (f: ReturnType<typeof forecast>) => `Due now ${f.due} · new ${f.new} · tomorrow ${f.tomorrow} · next 7 days ${f.week}`;
