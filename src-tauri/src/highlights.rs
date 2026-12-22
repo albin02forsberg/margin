@@ -23,7 +23,7 @@ pub struct Highlight {
 
 /// Readwise tags (`.fav, to read`) as org tags: split on comma/whitespace, leading `.` dropped,
 /// anything but `[A-Za-z0-9_@#%]` removed, empties and repeats skipped.
-fn org_tags(s: &str) -> Vec<String> {
+pub(crate) fn org_tags(s: &str) -> Vec<String> {
     let mut out: Vec<String> = vec![];
     for t in s.split(|c: char| c == ',' || c.is_whitespace()) {
         let t: String = t.trim_start_matches('.').chars().filter(|c| c.is_ascii_alphanumeric() || "_@#%".contains(*c)).collect();
