@@ -2658,7 +2658,7 @@ static TIME12: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^([1-9]|1[0-2])(:
 
 /// Leading "jun 5", "5 june", "june 5th, 2027" in lowercase words W (month name of 3+ letters):
 /// (month, day, year, words used).
-fn month_day(w: &[&str]) -> Option<(u32, u32, Option<i32>, usize)> {
+pub(crate) fn month_day(w: &[&str]) -> Option<(u32, u32, Option<i32>, usize)> {
     const MONTHS: [&str; 12] = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
     let month = |s: &str| {
         let s = s.trim_end_matches('.');
