@@ -675,3 +675,10 @@ test(":results file passes the absolute path as `file` in each language; a :var 
   assert.equal(varsFor("perl", v), "$n = 3;\n$file = '/notes/x.png';\n");
   assert.deepEqual(withFile([["file", "mine.png", "str"]], "/notes/x.png"), [["file", "mine.png", "str"]]);
 });
+
+test("runOrder includes #+CALL: lines outside blocks, in document order", () => {
+  const t = "* A\n#+NAME: f\n#+begin_src sh :var x=1\necho $x\n#+end_src\n#+CALL: f(x=2)\n#+RESULTS: f\n: 2\n* B\n#+begin_src org\n#+CALL: f(x=3)\n#+end_src\n  #+call: f(x=4)\n";
+  const first = (p: number) => t.slice(p).split("\n")[0];
+  assert.deepEqual(runOrder(t).map(first), ["#+begin_src sh :var x=1", "#+CALL: f(x=2)", "#+begin_src org", "  #+call: f(x=4)"]);
+  assert.ok(runOrder(t).every((p) => srcAt(t, p) || callAt(t, p)));
+});

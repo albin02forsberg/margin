@@ -31,11 +31,16 @@ export function srcBlocks(text: string): Src[] {
   return out;
 }
 
-/** Start offsets of the blocks "Run all code blocks" runs, in order: not mermaid, nor a block that is itself a result
- *  (`:wrap src` puts one right under `#+RESULTS:`), so writing results never shifts the K-th entry to another block. */
-export const runOrder = (text: string): number[] => srcBlocks(text)
-  .filter((s) => s.lang.toLowerCase() !== "mermaid" && !RESULTS.test(text.slice(text.lastIndexOf("\n", s.from - 2) + 1, Math.max(0, s.from - 1))))
-  .map((s) => s.from);
+/** Start offsets of what "Run all code blocks" runs, in order: src blocks (not mermaid, nor a block that is itself a result
+ *  (`:wrap src` puts one right under `#+RESULTS:`), so writing results never shifts the K-th entry to another block) and
+ *  `#+CALL:` lines outside any block. */
+export const runOrder = (text: string): number[] => {
+  const ls = lines(text), blocks = srcBlocks(text)
+    .filter((s) => s.lang.toLowerCase() !== "mermaid" && !RESULTS.test(text.slice(text.lastIndexOf("\n", s.from - 2) + 1, Math.max(0, s.from - 1))))
+    .map((s) => s.from);
+  const calls = [...bare(ls.map((l) => l.text))].filter((i) => /^\s*#\+call:/i.test(ls[i].text)).map((i) => ls[i].from);
+  return [...blocks, ...calls].sort((a, b) => a - b);
+};
 
 /** A diagram's code as the key of its exported SVG (#942), the same as `export::diagram_key` in Rust: each line
  *  trimmed and its `,*` / `,#+` escape undone, blank lines dropped, so indentation and trailing newlines don't matter. */
