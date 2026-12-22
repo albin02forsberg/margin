@@ -1699,19 +1699,19 @@
       const body = wrapCode(run.code, args), key = `${path}\n${lang}\n${dir}\n${body}`, code = valueCode(src.lang, body, args.results, varsFor(src.lang, vs), table); // :noweb expanded, so an edited <<ref>> asks again
       // :cache yes (not on a #+CALL: line or inline, nor :results silent / none, which keep no results): unchanged → no run.
       const cache = args.cache?.trim().toLowerCase() === "yes" && run.at === src && !run.inline && (dep || !["silent", "none"].includes(resultsMode(args)));
-      const old = cache ? resultsAt(view.state.doc.toString(), src.end)?.hash : undefined, hash = cache ? await cacheKey(run.code, run.vars, args) : "";
+      const old = cache ? resultsAt(view.state.doc.toString(), src.end)?.hash : undefined, hash = cache ? await cacheKey(run.code, run.vars, args, run.stdin) : "";
       if (cache && !dep && old === hash) { flash(pre + "Cached (unchanged)."); return "cached"; }
       if (ev === "query" || !babelOk.has(key)) { // :eval query always asks, and is never remembered
-        const go = await pick({ prompt: `Run ${what} in ${path.replace(/[\\/][^\\/]*$/, "")}${dir ? "/" + dir : ""}? It runs as you, with a 10 s limit:`, body: code || "(empty)", items: [{ label: "Run", value: true }, { label: "Cancel", value: false }] });
+        const go = await pick({ prompt: `Run ${what} in ${path.replace(/[\\/][^\\/]*$/, "")}${dir ? "/" + dir : ""}? It runs as you, with a 10 s limit:`, body: (code || "(empty)") + (run.stdin != null ? `\n\n― its input (:stdin) ―\n${run.stdin}` : ""), items: [{ label: "Run", value: true }, { label: "Cancel", value: false }] });
         view.focus();
         if (go !== true) return batch ? fail("cancelled; stopped.") : "failed";
         if (ev !== "query") babelOk.add(key);
       }
       flash(`${pre}Running ${dep ? `“${run.name}”` : `the ${src.lang} block`}…`);
-      const r = await call<{ output: string; exit: number | null }>("babel_run", { note: path, dir, lang: src.lang, code });
+      const r = await call<{ output: string; exit: number | null }>("babel_run", { note: path, dir, lang: src.lang, code, stdin: run.stdin ?? null });
       // Edited or switched away while it ran: only write when POS still asks for the same run.
       const again = tab?.path === path ? at() : null, now = again && ("need" in again ? again.need : "src" in again ? again : null);
-      if (!now || now.code !== run.code || now.src.lang !== src.lang || now.name !== run.name || varsFor(src.lang, now.vars) !== varsFor(src.lang, run.vars))
+      if (!now || now.code !== run.code || now.src.lang !== src.lang || now.name !== run.name || varsFor(src.lang, now.vars) !== varsFor(src.lang, run.vars) || now.stdin !== run.stdin)
         return fail("The block changed while it ran; result not written.");
       if (run.name) batch?.done.add(run.name);
       // :results silent / none leave the note alone (a dependency always writes, or :var could never read it).

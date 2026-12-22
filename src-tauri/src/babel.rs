@@ -30,8 +30,11 @@ pub struct Out {
     pub exit: Option<i32>,
 }
 
-/// Run CODE as LANG in CWD, if ALLOWED (the `babel_languages` setting) lists LANG.
-pub fn run(allowed: &[String], lang: &str, code: &str, cwd: &Path, timeout: Duration) -> Result<Out, String> {
+/// Most `:stdin` text a block is fed; more is refused rather than cut, so a block never reads half its input.
+const MAX_IN: usize = 1024 * 1024;
+
+/// Run CODE as LANG in CWD, if ALLOWED (the `babel_languages` setting) lists LANG, with STDIN (`:stdin`) as its input, else none.
+pub fn run(allowed: &[String], lang: &str, code: &str, cwd: &Path, timeout: Duration, stdin: Option<&str>) -> Result<Out, String> {
     let l = lang.to_ascii_lowercase();
     if !allowed.iter().any(|a| a.trim().eq_ignore_ascii_case(&l)) {
         return Err(format!("{lang} blocks don't run: add {l} to “Run code blocks” (babel_languages) in Settings"));
@@ -39,7 +42,10 @@ pub fn run(allowed: &[String], lang: &str, code: &str, cwd: &Path, timeout: Dura
     let Some((bin, flag)) = interp(&l) else {
         return Err(format!("only sh, bash, zsh, python, node, ruby and perl blocks can run, not {lang}"));
     };
-    sh(bin, flag, code, cwd, timeout)
+    if stdin.is_some_and(|t| t.len() > MAX_IN) {
+        return Err(":stdin input is over 1 MiB; nothing ran".into());
+    }
+    sh(bin, flag, code, cwd, timeout, stdin)
 }
 
 /// The folder a block of NOTE (in NOTES) runs in: the note's folder, or `:dir DIR` under it. DIR must be plain
@@ -58,15 +64,15 @@ fn run_dir(notes: &Path, note: &Path, dir: &str) -> Result<std::path::PathBuf, S
     Ok(p)
 }
 
-/// `Ctrl+Enter` / `Space i r`: run a block of NOTE in its folder (or `:dir` under it). The language is
-/// checked here again and so is the folder, whatever the webview sends.
+/// `Ctrl+Enter` / `Space i r`: run a block of NOTE in its folder (or `:dir` under it), STDIN (`:stdin`) as its input. The
+/// language is checked here again and so is the folder, whatever the webview sends.
 #[tauri::command(async)]
-pub fn babel_run(s: tauri::State<crate::App>, note: std::path::PathBuf, dir: Option<String>, lang: String, code: String) -> Result<Out, String> {
+pub fn babel_run(s: tauri::State<crate::App>, note: std::path::PathBuf, dir: Option<String>, lang: String, code: String, stdin: Option<String>) -> Result<Out, String> {
     s.check(&note)?;
     let c = s.cfg();
     let notes = c.notes();
     crate::in_notes(&notes, &note)?;
-    run(&c.babel_languages, &lang, &code, &run_dir(&notes, &note, dir.as_deref().unwrap_or(""))?, TIMEOUT)
+    run(&c.babel_languages, &lang, &code, &run_dir(&notes, &note, dir.as_deref().unwrap_or(""))?, TIMEOUT, stdin.as_deref())
 }
 
 /// One file to tangle (`tangleFiles` in babel.ts): PATH relative to the note's folder, its CONTENT,
@@ -406,13 +412,13 @@ fn inline_exports(l: &str, mode: &dyn Fn(&str, &str) -> String) -> Option<String
 }
 
 #[cfg(not(unix))]
-fn sh(_: &str, _: &str, _: &str, _: &Path, _: Duration) -> Result<Out, String> {
+fn sh(_: &str, _: &str, _: &str, _: &Path, _: Duration, _: Option<&str>) -> Result<Out, String> {
     Err("sh not available on this system".into())
 }
 
 #[cfg(unix)]
-fn sh(bin: &str, flag: &str, code: &str, cwd: &Path, timeout: Duration) -> Result<Out, String> {
-    use std::io::Read;
+fn sh(bin: &str, flag: &str, code: &str, cwd: &Path, timeout: Duration, stdin: Option<&str>) -> Result<Out, String> {
+    use std::io::{Read, Write};
     use std::os::unix::process::CommandExt;
     use std::process::{Command, Stdio};
     use std::sync::mpsc::{channel, Receiver};
@@ -430,8 +436,13 @@ fn sh(bin: &str, flag: &str, code: &str, cwd: &Path, timeout: Duration) -> Resul
     }
 
     // Its own process group, so a timeout kills `sleep 60 | cat` and `cmd &` too, not just sh.
-    let mut child = Command::new(bin).arg(flag).arg(code).current_dir(cwd).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).process_group(0)
+    let mut child = Command::new(bin).arg(flag).arg(code).current_dir(cwd).stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped()).stderr(Stdio::piped()).process_group(0)
         .spawn().map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { format!("{bin} not found on PATH") } else { format!("can't run {bin}: {e}") })?;
+    // Fed from its own thread, closed after: a child that never reads it blocks only that thread, until the timeout's kill.
+    if let (Some(mut w), Some(t)) = (child.stdin.take(), stdin) {
+        let t = t.to_owned();
+        std::thread::spawn(move || { let _ = w.write_all(t.as_bytes()); });
+    }
     let (tx, rx) = channel();
     let pipes: [Box<dyn Read + Send>; 2] = [Box::new(child.stdout.take().unwrap()), Box::new(child.stderr.take().unwrap())];
     for (i, mut p) in pipes.into_iter().enumerate() {
@@ -628,20 +639,20 @@ mod tests {
     use std::time::Instant;
 
     fn sh_run(code: &str, timeout: Duration) -> Out {
-        run(&["sh".into()], "sh", code, &std::env::temp_dir(), timeout).unwrap()
+        run(&["sh".into()], "sh", code, &std::env::temp_dir(), timeout, None).unwrap()
     }
 
     #[test]
     fn only_listed_languages() {
         let tmp = std::env::temp_dir();
-        assert!(run(&[], "sh", "echo hi", &tmp, TIMEOUT).unwrap_err().contains("babel_languages"));
-        assert!(run(&["python".into()], "sh", "echo hi", &tmp, TIMEOUT).is_err());
-        assert!(run(&["lua".into()], "lua", "print(1)", &tmp, TIMEOUT).unwrap_err().contains("only sh"));
-        assert_eq!(run(&["SH".into()], "sh", "echo hi", &tmp, TIMEOUT).unwrap().output, "hi\n");
-        assert!(run(&["sh".into()], "shell", "echo hi", &tmp, TIMEOUT).is_err(), "each name must be listed");
-        assert!(run(&["sh".into()], "bash", "echo hi", &tmp, TIMEOUT).unwrap_err().contains("babel_languages"));
+        assert!(run(&[], "sh", "echo hi", &tmp, TIMEOUT, None).unwrap_err().contains("babel_languages"));
+        assert!(run(&["python".into()], "sh", "echo hi", &tmp, TIMEOUT, None).is_err());
+        assert!(run(&["lua".into()], "lua", "print(1)", &tmp, TIMEOUT, None).unwrap_err().contains("only sh"));
+        assert_eq!(run(&["SH".into()], "sh", "echo hi", &tmp, TIMEOUT, None).unwrap().output, "hi\n");
+        assert!(run(&["sh".into()], "shell", "echo hi", &tmp, TIMEOUT, None).is_err(), "each name must be listed");
+        assert!(run(&["sh".into()], "bash", "echo hi", &tmp, TIMEOUT, None).unwrap_err().contains("babel_languages"));
         if std::process::Command::new("bash").arg("-c").arg(":").status().is_ok() {
-            let o = run(&["bash".into()], "bash", "[[ a == a* ]] && echo ${BASH_VERSION:+ok}", &tmp, TIMEOUT).unwrap();
+            let o = run(&["bash".into()], "bash", "[[ a == a* ]] && echo ${BASH_VERSION:+ok}", &tmp, TIMEOUT, None).unwrap();
             assert_eq!(o.output, "ok\n");
         }
     }
@@ -654,13 +665,13 @@ mod tests {
         let tmp = std::env::temp_dir();
         for (lang, bin, code) in [("python", "python3", "print(1+1)"), ("node", "node", "console.log(1+1)"), ("ruby", "ruby", "puts 1+1"), ("perl", "perl", "print 1+1, qq(\n)")] {
             if std::process::Command::new(bin).arg("--version").output().is_ok() {
-                assert_eq!(run(&[lang.into()], lang, code, &tmp, TIMEOUT).unwrap().output, "2\n", "{lang}");
+                assert_eq!(run(&[lang.into()], lang, code, &tmp, TIMEOUT, None).unwrap().output, "2\n", "{lang}");
             }
         }
         // `:results value`, as babel.ts `valueCode` wraps `return 6 * 7` for python3 -c.
         if std::process::Command::new("python3").arg("--version").output().is_ok() {
             let code = "def __margin_main():\n    return 6 * 7\n    pass\n__r = __margin_main()\nif __r is not None: print(__r)\n";
-            assert_eq!(run(&["python".into()], "python", code, &tmp, TIMEOUT).unwrap().output, "42\n");
+            assert_eq!(run(&["python".into()], "python", code, &tmp, TIMEOUT, None).unwrap().output, "42\n");
         }
     }
 
@@ -676,11 +687,25 @@ mod tests {
     }
 
     #[test]
+    fn stdin() {
+        let (tmp, sh) = (std::env::temp_dir(), ["sh".to_string()]);
+        let o = run(&sh, "sh", "wc -l | tr -d ' '; cat", &tmp, TIMEOUT, Some("")).unwrap();
+        assert_eq!((o.output.as_str(), o.exit), ("0\n", Some(0)));
+        assert_eq!(run(&sh, "sh", "cat", &tmp, TIMEOUT, Some("a\nb\n")).unwrap().output, "a\nb\n");
+        assert_eq!(run(&sh, "sh", "head -1", &tmp, TIMEOUT, Some(&"x\n".repeat(200_000))).unwrap().output, "x\n", "a reader that stops early");
+        assert!(run(&sh, "sh", "cat", &tmp, TIMEOUT, Some(&"x".repeat(MAX_IN + 1))).unwrap_err().contains("1 MiB"));
+        // A child that never reads a pipe-filling input is still killed at the timeout.
+        let t = Instant::now();
+        let o = run(&sh, "sh", "sleep 30", &tmp, Duration::from_secs(1), Some(&"x".repeat(MAX_IN))).unwrap();
+        assert!(o.exit != Some(0) && t.elapsed() < Duration::from_secs(5), "{o:?}");
+    }
+
+    #[test]
     fn runs_in_cwd() {
         let d = std::env::temp_dir().join(format!("margin-babel-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
         std::fs::write(d.join("marker.txt"), "").unwrap();
-        let o = run(&["sh".into()], "sh", "ls", &d, TIMEOUT).unwrap();
+        let o = run(&["sh".into()], "sh", "ls", &d, TIMEOUT, None).unwrap();
         std::fs::remove_dir_all(&d).unwrap();
         assert_eq!(o.output, "marker.txt\n");
     }
@@ -698,7 +723,7 @@ mod tests {
         let canon = notes.canonicalize().unwrap();
         assert_eq!(run_dir(&notes, &note, "").unwrap(), canon.join("a"));
         assert_eq!(run_dir(&notes, &note, " ./sub ").unwrap(), canon.join("a/sub"));
-        let o = run(&["sh".into()], "sh", "ls", &run_dir(&notes, &note, "sub").unwrap(), TIMEOUT).unwrap();
+        let o = run(&["sh".into()], "sh", "ls", &run_dir(&notes, &note, "sub").unwrap(), TIMEOUT, None).unwrap();
         assert_eq!(o.output, "m.txt\n");
         for bad in ["..", "sub/../..", "/tmp", "out", "nope"] {
             assert!(run_dir(&notes, &note, bad).is_err(), "{bad}");
@@ -731,7 +756,7 @@ mod tests {
         // Nothing in the pipeline outlives the kill.
         let d = std::env::temp_dir().join(format!("margin-babel-kill-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
-        run(&["sh".into()], "sh", "(sleep 2; touch late) | cat", &d, Duration::from_secs(1)).unwrap();
+        run(&["sh".into()], "sh", "(sleep 2; touch late) | cat", &d, Duration::from_secs(1), None).unwrap();
         std::thread::sleep(Duration::from_millis(2500));
         let late = d.join("late").exists();
         std::fs::remove_dir_all(&d).unwrap();
