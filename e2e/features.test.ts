@@ -2598,6 +2598,28 @@ describe("Run code blocks (babel)", () => {
     await browser.keys([Key.Ctrl, "s"]);
     await fileMatches(join(d.notes, "inline.org"), (s) => s === "#+title: Inline\n\nSay src_sh{echo hi} {{{results(=hi=)}}} now.\n", "inline result not written once");
   });
+
+  it(":post NAME(x=*this*) runs NAME on the result, and :stdin NAME feeds a block's input (#1589)", async () => {
+    const pipe = "#+title: Pipe\n\n#+NAME: data\n: a\n: b\n: c\n\n#+begin_src sh :stdin data\nwc -l\n#+end_src\n\n#+NAME: up\n#+begin_src sh :var x=\"\"\necho \"$x\" | tr a-z A-Z\n#+end_src\n\n#+begin_src sh :post up(x=*this*)\necho hello\n#+end_src\n";
+    writeFileSync(join(d.notes, "pipe.org"), pipe);
+    await browser.keys([Key.Ctrl, "p"]);
+    await answer("Open a note", "Pipe");
+    await find(".status .file", "pipe.org");
+    await noPicker();
+    await browser.keys(Key.Escape);
+    await type("18G"); // the :post block (the last, so its results move no line above)
+    await browser.keys([Key.Ctrl, Key.Enter]);
+    await answer("Run this sh block", "Run");
+    await find(".picker", "tr a-z A-Z"); // :post asks for its own code
+    await answer("Run :post “up” on the result", "Run");
+    await find(".cm-content", ": HELLO");
+    await type("9G"); // the :stdin block
+    await browser.keys([Key.Ctrl, Key.Enter]);
+    await find(".picker", "its input (:stdin)");
+    await answer("Run this sh block", "Run");
+    await browser.keys([Key.Ctrl, "s"]);
+    await fileMatches(join(d.notes, "pipe.org"), (s) => /wc -l\n#\+end_src\n\n#\+RESULTS:\n: *3\n/.test(s) && s.includes("echo hello\n#+end_src\n\n#+RESULTS:\n: HELLO"), ":stdin or :post result missing");
+  });
 });
 
 describe("Tag rename and open task-search tabs", () => {
