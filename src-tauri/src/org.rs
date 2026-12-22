@@ -2685,7 +2685,8 @@ pub fn read_past_date(input: &str, today: NaiveDate) -> Option<When> {
     let target = match first.split_once('-') {
         Some((m, d)) => num(m).zip(num(d)).map(|(m, d)| (Some(m), d)),
         None => num(&first).map(|d| (None, d)),
-    };
+    }
+    .filter(|_| !matches!(lower.split_whitespace().nth(1), Some("am" | "pm"))); // "5 pm" is a time, not the 5th
     if let (Some((m, d)), None) = (target, md) {
         let first_of_month = today.with_day(1)?;
         let date = (0..96u32).find_map(|k| match m {
@@ -4206,6 +4207,9 @@ mod tests {
         // A month and day without a year is the latest one on or before today, in both orders.
         assert_eq!(read_past_date("jun 5", t).unwrap().0, d("2026-06-05"));
         assert_eq!(read_past_date("5 jun 3pm", t), Some((d("2026-06-05"), Some("15:00".into()), None, None)));
+        // "5 pm" / "11 AM" are today's times, not a day of month (#1637).
+        assert_eq!(read_past_date("5 pm", t), Some((t, Some("17:00".into()), None, None)));
+        assert_eq!(read_past_date("11 AM", t), Some((t, Some("11:00".into()), None, None)));
         assert_eq!(read_past_date("oct 5", t).unwrap().0, t);
         assert_eq!(read_past_date("dec 24", t).unwrap().0, d("2025-12-24"));
         assert_eq!(read_past_date("24 Dec", t).unwrap().0, d("2025-12-24"));
