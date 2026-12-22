@@ -2652,7 +2652,7 @@
     const { cards, held } = capNew(drillDue(deck.cards, today), introduced, +(cfg?.config.drill_new_per_day ?? 20));
     const info = `${deck.label} · ${forecastLine(drillForecast(deck.cards, today), held)}`;
     if (!cards.length) return flash(`No flashcards due · ${info}${held ? ` · ${held} new held back until tomorrow` : ""}`);
-    const { n, skipped } = await drill!.open(cards, async (c, g) => {
+    const { n, skipped, edit: card } = await drill!.open(cards, async (c, g) => {
       // The file may have changed since the cards were collected: only grade the same heading.
       if ((await heading(c))?.title !== c.title) return flash(`Skipped "${c.title}": the note changed`), false;
       const ok = await recorded(() => edit(c, "prop", drillProps(drillGrade(c, g, today)))).then(() => true, (e) => (flash(`${e}`), false));
@@ -2663,6 +2663,7 @@
       return recorded(() => edit(c, "prop", drillBury(c, today)!)).then(() => true, (e) => (flash(`${e}`), false));
     });
     if (n || skipped) flash(`Reviewed ${n} card${n === 1 ? "" : "s"}${skipped ? `, skipped ${skipped}` : ""}`);
+    if (card) await openFile(card.path, card.line);
   }
 
   /** Pick a tag used in notes, then a note or heading carrying it (#609). */
