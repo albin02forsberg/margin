@@ -1665,7 +1665,7 @@
    *  false, so Ctrl+Enter keeps its default. */
   function runBlock() {
     const pos = () => view.state.selection.main.head;
-    if (!inFile() || !babelJob(view.state.doc.toString(), pos())) return false;
+    if (!inFile() || !babelJob(view.state.doc.toString(), pos(), tab.path!.replace(/[\\/][^\\/]*$/, ""))) return false;
     return runAt(pos);
   }
 
@@ -1674,7 +1674,7 @@
    *  asked again after the run, so a batch re-finds its block by index. BATCH (run all): LABEL prefixes messages,
    *  `:eval no` and a named block already run in DONE are skipped quietly, and a cancel counts as a failure. */
   async function runAt(pos: () => number, batch?: { label: string; done: Set<string> }): Promise<"ran" | "cached" | "skipped" | "failed"> {
-    const at = () => { const p = pos(); return p < 0 ? null : babelJob(view.state.doc.toString(), p); };
+    const at = () => { const p = pos(); return p < 0 ? null : babelJob(view.state.doc.toString(), p, tab.path!.replace(/[\\/][^\\/]*$/, "")); };
     const path = tab.path!, pre = batch?.label ?? "", fail = (m: string) => (flash(pre + m), "failed" as const);
     for (let dep = true; dep; ) {
       const job = at();

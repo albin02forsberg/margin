@@ -756,3 +756,13 @@ test("babelJob runs inline forms: src_ with its args over heading args, call_ wi
   assert.equal(babelJob(t, t.indexOf("Run")), null, "plain text: Ctrl+Enter keeps its default");
   assert.deepEqual(babelJob("call_nope()", 1), { error: "No code block named “nope” in this note." });
 });
+
+test(":var of a :results file result is the file's path (joined to the note's folder), not the link", () => {
+  const nb = (l: string) => `#+NAME: plot\n#+begin_src sh :results file :file x.png\nx\n#+end_src\n\n#+RESULTS: plot\n${l}\n\n#+begin_src sh :var img=plot\necho $img\n#+end_src\n`;
+  const v = (l: string, dir?: string) => (babelJob(nb(l), nb(l).indexOf("echo $img"), dir) as { vars: unknown }).vars;
+  assert.deepEqual(v("[[file:img/x.png]]", "/n/notes"), [["img", "/n/notes/img/x.png", "str"]]);
+  assert.deepEqual(v("[[file:img/x.png]]"), [["img", "img/x.png", "str"]], "no folder: as written");
+  assert.deepEqual(v("[[file:/abs/x.png]]", "/n"), [["img", "/abs/x.png", "str"]]);
+  assert.deepEqual(v("[[file:x.org::*Head]]", "/n/"), [["img", "/n/x.org", "str"]], "::search stripped");
+  assert.deepEqual(v(": plain", "/n"), [["img", "plain", "ref"]]);
+});

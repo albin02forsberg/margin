@@ -480,10 +480,17 @@ export function tableInput(v: string, args: Record<string, string>): { text: str
   return { text: rest.join("\n"), header: head && (args.rownames === "yes" ? drop(head) : head) };
 }
 
+/** A result that is one `[[file:P]]` link (`:results file`), as the path a `:var` gets: P without `::search`, joined to
+ *  DIR (the note's folder) when relative; absolute and `~` paths as written. Null for any other result. */
+function fileLink(result: string, dir: string): string | null {
+  const p = /^\[\[file:([^\]]*)\]\]$/.exec(result.trim())?.[1]?.replace(/::.*$/, "");
+  return p == null ? null : !dir || /^([\\/~]|[A-Za-z]:[\\/])/.test(p) ? p : dir.replace(/[\\/]$/, "") + "/" + p;
+}
+
 /** Values for `:var` PAIRS: `"quoted"` and numbers as written, any other value names a block's results (or a named
- *  result). A named block without results yet comes back as `need` (run it first; for a chain, the deepest one); STACK
- *  holds the names being resolved, so a reference back to one is a cycle. */
-export function resolveVars(text: string, pairs: [string, string][], stack: string[] = [], note = noteArgs(text), args: Record<string, string> = {}): { vars: Var[] } | { need: Job } | { error: string } {
+ *  result; a lone file link is its path, see `fileLink`). A named block without results yet comes back as `need` (run
+ *  it first; for a chain, the deepest one); STACK holds the names being resolved, so a reference back to one is a cycle. */
+export function resolveVars(text: string, pairs: [string, string][], stack: string[] = [], note = noteArgs(text), args: Record<string, string> = {}, dir = ""): { vars: Var[] } | { need: Job } | { error: string } {
   const vars: Var[] = [];
   for (const [k, v] of pairs) {
     if (!/^[A-Za-z_]\w*$/.test(k)) return { error: `:var ${k}: not a shell variable name.` };
@@ -493,8 +500,10 @@ export function resolveVars(text: string, pairs: [string, string][], stack: stri
     if (stack.includes(v)) return { error: `:var ${k}=${v} is a cycle (${[...stack, v].join(" → ")}); nothing ran.` };
     const n = named(text, v);
     if (!n) return { error: `:var ${k}=${v}: no #+NAME: ${v} in this note; nothing ran.` };
+    const fl = n.result != null ? fileLink(n.result, dir) : null;
+    if (fl != null) { vars.push([k, fl, "str"]); continue; }
     if (n.result != null) { const t = tableInput(n.result, args); vars.push(t.header == null ? [k, t.text, "ref"] : [k, t.text, "ref", t.header]); continue; }
-    const d = resolveVars(text, blockVars(text, n.src!, note), [...stack, v], note, blockArgs(text, n.src!, note)), c = expandNoweb(text, n.src!, "run", note);
+    const d = resolveVars(text, blockVars(text, n.src!, note), [...stack, v], note, blockArgs(text, n.src!, note), dir), c = expandNoweb(text, n.src!, "run", note);
     if ("error" in c) return c;
     return "vars" in d ? { need: { src: n.src!, code: c.code, vars: d.vars, at: n.src!, name: v, header: headerOf(d.vars) } } : d;
   }
@@ -508,7 +517,7 @@ export const jobArgs = (text: string, job: Pick<Job, "src" | "inline">, note = n
 /** What Ctrl+Enter at POS runs: the src block there, the block a `#+CALL:` line or an inline `call_name()` names (its
  *  arguments override the block's `:var`s), or an inline `src_lang{}`; a dependency without results comes first
  *  (`need`). Null when POS is in none of them. */
-export function babelJob(text: string, pos: number): Job | { need: Job } | { error: string } | null {
+export function babelJob(text: string, pos: number, dir = ""): Job | { need: Job } | { error: string } | null {
   const here = srcAt(text, pos), call = here ? null : callAt(text, pos), il = here || call ? null : inlineAt(text, pos);
   if (!here && !call && !il) return null;
   const ic = il && "name" in il ? il : null, name = here ? nameAbove(text, here.from) : call?.name ?? ic?.name ?? "";
@@ -517,7 +526,7 @@ export function babelJob(text: string, pos: number): Job | { need: Job } | { err
   const note = noteArgs(text), inline = il ? { from: il.from, to: il.to, head: il.head } : undefined, args = jobArgs(text, { src, inline }, note);
   const pairs = new Map(parseVars(args.var ?? ""));
   for (const [k, v] of call?.args ?? ic?.args ?? []) pairs.set(k, v);
-  const r = resolveVars(text, [...pairs], name ? [name] : [], note, args), c = src.inline ? { code: src.code } : expandNoweb(text, src, "run", note);
+  const r = resolveVars(text, [...pairs], name ? [name] : [], note, args, dir), c = src.inline ? { code: src.code } : expandNoweb(text, src, "run", note);
   if ("error" in c) return c;
   if (!("vars" in r)) return r;
   return { src, code: c.code, vars: r.vars, at: inline ? { indent: "", end: inline.to } : call ?? src, name: here ? name : "", header: headerOf(r.vars), ...(inline && { inline }) };
