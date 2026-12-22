@@ -1591,6 +1591,13 @@ didn't write. Mermaid diagrams stay code blocks in the site.
 
 ### Importing Markdown
 
+**Path completion.** The four import prompts (Markdown folder, tasks, highlights, bank CSV)
+complete the path as you type, like Emacs `find-file`: they list the files and folders that start
+with what you typed (folders first; hidden ones once you type the `.`; `~/` for your home folder).
+Enter on a folder opens it, Enter on a file picks it, `Tab` copies the highlighted entry into the
+prompt, and Ctrl+Enter takes the typed text as it is (for the Markdown import, which lists only
+folders, that imports the typed folder).
+
 **Notes: import a Markdown/Obsidian folder (preview first)…** asks for a folder (an absolute
 path, e.g. an Obsidian vault; not one inside or containing the notes, data or config folder),
 shows how many notes, links and files it would bring in, and on *Import* writes each `.md` file

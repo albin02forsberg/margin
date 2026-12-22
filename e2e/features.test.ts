@@ -2754,7 +2754,9 @@ describe("Import a Markdown folder", () => {
   it("previews, imports into imported/<name>/, leaves the source alone, and a re-run gets -2 (#900)", async () => {
     for (const target of ["vault", "vault-2"]) {
       await palette("Notes: import a Markdown/Obsidian folder");
-      await answer("Markdown folder to import", vault);
+      await find(".picker label span", "Markdown folder to import");
+      await type(vault);
+      await browser.keys([Key.Ctrl, Key.Enter]); // the typed folder, not the highlighted completion
       await find(".picker label span", "Import 2 notes");
       assert.ok(!existsSync(join(d.notes, "imported", target)), "the preview wrote notes");
       await answer("Import 2 notes", "Import");
@@ -2766,6 +2768,21 @@ describe("Import a Markdown folder", () => {
     }
     assert.equal(read(join(vault, "Home.md")), home, "the source changed");
     assert.deepEqual(readdirSync(vault).sort(), ["Home.md", "sub"]);
+  });
+
+  it("completes the path as you type: Enter opens a folder, Ctrl+Enter takes the typed one (#1683)", async () => {
+    await palette("Notes: import a Markdown/Obsidian folder");
+    await find(".picker label span", "Markdown folder to import");
+    await type(vault.slice(0, -2));
+    await find(".picker li[role=option]", `${vault}/`);
+    await browser.keys(Key.Enter);
+    await find(".picker li[role=option]", `${vault}/sub/`); // folders only: Home.md is not listed
+    assert.deepEqual((await texts(".picker li[role=option]")).map((t) => t.trim()), [`${vault}/sub/`]);
+    assert.equal(await browser.execute(() => (document.querySelector(".picker input") as HTMLInputElement).value), `${vault}/`);
+    await browser.keys([Key.Ctrl, Key.Enter]);
+    await find(".picker label span", "Import 2 notes");
+    await browser.keys(Key.Escape);
+    await noPicker();
   });
 });
 
