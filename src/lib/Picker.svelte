@@ -11,6 +11,8 @@
     /** Text shown in full above the list, e.g. what is about to be sent somewhere. */
     body?: string;
     initial?: string;
+    /** Cursor at the end of `initial` instead of selecting it (typing goes on from there). */
+    caret?: boolean;
     /** Mask the typed text (a passphrase). */
     secret?: boolean;
     allowCustom?: boolean;
@@ -46,6 +48,8 @@
   let o = $state.raw<PickOpts>({ prompt: "" });
   let query = $state("");
   let items = $state.raw<Item[]>([]);
+  /** The query `items` came from (source mode): Enter on an older list takes the typed text when that is allowed. */
+  let itemsFor = "";
   let previewText = $state("");
   let sel = $state(0);
   let input = $state<HTMLInputElement>();
@@ -77,13 +81,15 @@
     if (!active) prevFocus = document.activeElement as HTMLElement | null;
     o = opts;
     items = toItems(opts.items ?? []);
+    itemsFor = "";
     query = opts.initial ?? "";
     previewText = "";
     sel = Math.max(0, Math.min(opts.at ?? 0, items.length - 1));
     active = true;
     await tick();
     input?.focus();
-    input?.select();
+    if (opts.caret) input?.setSelectionRange(query.length, query.length);
+    else input?.select();
     return new Promise((r) => (resolve = r));
   }
 
@@ -98,6 +104,7 @@
         const r = await o.source(q).catch(() => []);
         if (id !== reqId) return; // a newer query was issued while this one ran
         items = r;
+        itemsFor = q;
         sel = 0;
       }
       if (o.preview) previewText = q.trim() ? await o.preview(q).catch(() => "") : "";
@@ -122,7 +129,7 @@
     else if (c && o.actions && Object.hasOwn(o.actions, e.key) && filtered.length) done({ action: o.actions[e.key], value: filtered[sel].value });
     else if (e.key === "Enter") {
       const custom = o.allowCustom ?? !hasList;
-      if (!hasList || ((c || e.shiftKey) && custom)) done(query);
+      if (!hasList || ((c || e.shiftKey || (o.source && itemsFor !== query)) && custom)) done(query);
       else if (filtered.length) done(filtered[sel].value);
       else if (custom) done(query);
     } else if (e.key === "ArrowDown" || (c && (e.key === "n" || e.key === "j"))) sel = Math.min(sel + 1, filtered.length - 1);

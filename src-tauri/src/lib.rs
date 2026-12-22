@@ -705,6 +705,37 @@ fn task_import(s: State<App>, path: String, dry: bool) -> R<taskimport::Summary>
     taskimport::import(&path, &c.notes(), &c.todo_keywords, &c.done_keywords, chrono::Local::now().date_naive(), dry)
 }
 
+/// Completions of the typed path PREFIX for the import prompts (#1683); only lists a directory.
+#[tauri::command(async)]
+fn path_complete(prefix: String, dirs_only: bool) -> Vec<String> {
+    path_completions(&prefix, dirs_only)
+}
+
+/// Entries of PREFIX's directory whose name starts with its last segment (any case), as PREFIX's directory part
+/// plus the name: folders first with a trailing separator, dot entries only when the segment starts with `.`,
+/// at most 200. A missing or unreadable directory, or a PREFIX without a separator, gives none.
+fn path_completions(prefix: &str, dirs_only: bool) -> Vec<String> {
+    let prefix = if prefix == "~" { "~/" } else { prefix };
+    let seps: &[char] = if cfg!(windows) { &['/', '\\'] } else { &['/'] };
+    let Some(cut) = prefix.rfind(seps).map(|i| i + 1) else { return vec![] };
+    let (dir, part) = prefix.split_at(cut);
+    let Ok(rd) = std::fs::read_dir(config::expand(dir)) else { return vec![] };
+    let part = part.to_lowercase();
+    let mut v: Vec<(bool, String)> = rd
+        .filter_map(|e| {
+            let e = e.ok()?;
+            let name = e.file_name().into_string().ok()?;
+            if !name.to_lowercase().starts_with(&part) || (name.starts_with('.') && !part.starts_with('.')) {
+                return None;
+            }
+            let is_dir = std::fs::metadata(e.path()).map(|m| m.is_dir()).unwrap_or(false); // follows symlinks
+            (is_dir || !dirs_only).then_some((!is_dir, name))
+        })
+        .collect();
+    v.sort_by_cached_key(|(file, n)| (*file, n.to_lowercase()));
+    v.into_iter().take(200).map(|(file, n)| if file { format!("{dir}{n}") } else { format!("{dir}{n}{}", std::path::MAIN_SEPARATOR) }).collect()
+}
+
 /// Files under ROOT, skipping `.trash`.
 fn attachment_files(root: &Path) -> Vec<PathBuf> {
     walkdir::WalkDir::new(root)
@@ -1331,6 +1362,7 @@ fn import_memo(app: &AppHandle) -> R<PathBuf> {
 /// SPEC it is read with (None: the one remembered for its header if that still parses, else guessed), and whether
 /// that was the remembered one.
 fn bank_csv(s: &App, app: &AppHandle, path: &Path, spec: Option<&str>) -> R<(String, ledger::Mapping, bool)> {
+    let path = &config::expand(&path.to_string_lossy()); // `~/` from the path prompt (#1683)
     csv_dest(path, &[s.cfg().data(), s.cfg_path.parent().unwrap().to_path_buf()])?;
     let b = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let csv = String::from_utf8(b).unwrap_or_else(|e| e.into_bytes().iter().map(|&b| b as char).collect());
@@ -4359,7 +4391,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             watcher::gnome_extension, watcher::screen_recording, remind::remind_snooze,
-            config, config_recreate, tutorial, list_init_scripts, write_init_types, list_looks, read_look, update_check, reload_config, save_view, setup, save_config, list_files, read_file, file_exists, write_file, attach_file, attach_bytes, md_import, highlights_import, task_import, unused_attachments, trash_attachments,
+            config, config_recreate, tutorial, list_init_scripts, write_init_types, list_looks, read_look, update_check, reload_config, save_view, setup, save_config, list_files, read_file, file_exists, write_file, attach_file, attach_bytes, md_import, highlights_import, task_import, path_complete, unused_attachments, trash_attachments,
             agenda, overdue_scheduled, todos, habit_overview, search_todos, org_heading, org_edit, org_sort, org_planning, read_date, date_stamp, read_past_date, org_context,
             take_open_paths, org_targets, org_tags, drill_cards, metric_trend, org_refile, org_refile_many, org_archive_many, org_refile_same, org_refile_same_many, org_refile_copy, org_refile_copy_same, org_clone, note_extract, note_duplicate, crypt_lock, crypt_unlock, crypt_rekey, crypt_relock, crypt_remove, crypt_forget, idle::idle_has_source, org_archive, org_archive_done, capture_insert, ledger_add, ledger_month, ledger_week, ledger_month_review, ledger_year, ledger_projects, ledger_csv, ledger_import_preview, ledger_import, ledger_accept, ledger_accept_all, ledger_recurring, ledger_recurring_file, ledger_recurring_mark, capture_path, meeting_events, meeting_note, capture_templates, note_templates, template_prompts, capture_template, task_entry, date_preview, tc_dashboard, tc_project_hours, expected_hours_for,
             notes_new, note_titles, notes_nodes, notes_backlinks, retitle_candidates, retitle_links, rename_note, move_note, merge_note, trash_note, trashed_notes, restore_note, notes_search, notes_occur, notes_graph, notes_orphans, notes_broken_links, notes_web_links, notes_crypt_unlocked, org_stuck, org_goals, notes_recent, notes_stale, note_history, note_version, transclude_text, include_text, notes_tags, notes_tagged, tag_rename, tag_renames, notes_replace, tag_rename_undo, retag_queries, person_view, people_last, waiting_for, inbox_count, inbox_entries, notes_unlinked, notes_ensure_id, notes_heading_id, org_blockers, org_blocked_at,
@@ -4414,6 +4446,30 @@ mod tests {
         assert_eq!((names, v[2]["text"].as_str()), (vec!["a.js", "a.ts", "b.js"], Some("2")));
         assert!(super::init_scripts_in(&d.join("missing")).is_empty());
         std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn path_complete() {
+        use super::path_completions as pc;
+        let d = std::env::temp_dir().join(format!("margin-path-complete-{}", std::process::id()));
+        std::fs::create_dir_all(d.join("Todo")).unwrap();
+        std::fs::create_dir_all(d.join(".git")).unwrap();
+        for f in ["todo.txt", "tasks.csv", ".hidden"] {
+            std::fs::write(d.join(f), "").unwrap();
+        }
+        let (p, s) = (format!("{}/", d.display()), std::path::MAIN_SEPARATOR);
+        assert_eq!(pc(&format!("{p}to"), false), [format!("{p}Todo{s}"), format!("{p}todo.txt")]);
+        assert_eq!(pc(&p, false), [format!("{p}Todo{s}"), format!("{p}tasks.csv"), format!("{p}todo.txt")]);
+        assert_eq!(pc(&p, true), [format!("{p}Todo{s}")]);
+        assert_eq!(pc(&format!("{p}."), false), [format!("{p}.git{s}"), format!("{p}.hidden")]);
+        assert!(pc(&format!("{p}missing/x"), false).is_empty());
+        assert!(pc("todo", false).is_empty());
+        std::fs::remove_dir_all(&d).unwrap();
+        if let Some(home) = std::env::home_dir().filter(|h| h.is_dir()) {
+            let all = pc("~", false);
+            assert!(all.iter().all(|x| x.starts_with("~/")), "{all:?}");
+            assert_eq!(all.len(), std::fs::read_dir(home).unwrap().flatten().filter(|e| !e.file_name().to_string_lossy().starts_with('.')).count().min(200));
+        }
     }
 
     #[test]

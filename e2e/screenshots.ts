@@ -748,7 +748,7 @@ async function pngs() {
 
   await command("Notes: import a Markdown"); // the preview only: Esc writes nothing
   await type(vault);
-  await browser.keys(Key.Enter);
+  await browser.keys([Key.Ctrl, Key.Enter]); // the typed folder, not a completion (#1683)
   await find(".picker label span", "Import 3 notes");
   await shot("md-import");
   await browser.keys(Key.Escape);
@@ -758,6 +758,12 @@ async function pngs() {
   await browser.keys(Key.Enter);
   await find(".picker label span", "Import 3 highlights");
   await shot("highlights-import");
+  await browser.keys(Key.Escape);
+
+  await command("Tasks: import from todo.txt"); // path completion (#1683)
+  await type(`${dirname(todotxt)}/`);
+  await find(".picker li[role=option]", todotxt);
+  await shot("path-complete");
   await browser.keys(Key.Escape);
 
   await command("Tasks: import from todo.txt"); // the preview only: Esc writes nothing

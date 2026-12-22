@@ -219,6 +219,18 @@
   const call = <T = any,>(cmd: string, args?: Record<string, unknown>) => invoke<T>(cmd, args);
   const pick = (o: PickOpts) => picker!.open(o);
   const ask = (prompt: string, initial = "", hint?: string) => pick({ prompt, initial, hint }) as Promise<string | null>;
+  /** A path, completed from the disk as you type (#1683): Enter on a folder opens it, on a file (or Ctrl+Enter on
+   *  the typed text) returns it. DIRS lists folders only. */
+  async function askPath(prompt: string, hint: string, dirs = false): Promise<string | null> {
+    for (let at = ""; ;) {
+      const v: string | { into: string } | null = await pick({
+        prompt, hint, initial: at, caret: true, allowCustom: true,
+        source: async (prefix) => (await call<string[]>("path_complete", { prefix, dirsOnly: dirs })).map((p) => ({ label: p, value: /[\\/]$/.test(p) ? { into: p } : p })),
+      });
+      if (typeof v !== "object" || !v) return v;
+      at = v.into;
+    }
+  }
   const sep = () => (cfg.notes.includes("\\") ? "\\" : "/");
   const join = (a: string, b: string) => a.replace(/[\\/]$/, "") + sep() + b;
   const base = (p: string) => p.split(/[\\/]/).pop()!;
@@ -3232,7 +3244,7 @@
 
   /** A Markdown/Obsidian folder imported as org notes under `imported/<name>/` (#900): counts first, source only read. */
   async function mdImport() {
-    const dir = await ask("Markdown folder to import", "", "absolute path to a folder of .md notes (e.g. an Obsidian vault)");
+    const dir = await askPath("Markdown folder to import", "a folder of .md notes (e.g. an Obsidian vault) · ↵ opens a folder · Ctrl+↵ imports the typed one", true);
     if (!dir?.trim()) return;
     type Summary = { notes: string[]; links: number; files: number; skipped: string[]; target: string };
     const p = await call<Summary>("md_import", { dir, dry: true });
@@ -3247,7 +3259,7 @@
   /** Kindle `My Clippings.txt` / Readwise CSV highlights as one note per book under `Reading/` (#1040): counts first,
    *  existing notes only appended to. */
   async function highlightsImport() {
-    const path = await ask("Highlights to import", "", "absolute path to a Kindle My Clippings.txt or a Readwise .csv export");
+    const path = await askPath("Highlights to import", "a Kindle My Clippings.txt or a Readwise .csv export · ~/ for home");
     if (!path?.trim()) return;
     type Summary = { books: { title: string; author: string; file: string; new: number; dupes: number; created: boolean }[]; new: number; dupes: number };
     const line = (b: Summary["books"][number]) => `${b.file}: ${b.new} new${b.dupes ? `, ${b.dupes} already there` : ""}${b.created && b.new ? " (new note)" : ""}`;
@@ -3265,7 +3277,7 @@
 
   /** A todo.txt / Todoist CSV task list as a new note `imported/<name>.org` (#1677): counts first, source only read. */
   async function taskImport() {
-    const path = await ask("Tasks to import", "", "absolute path to a todo.txt file or a Todoist project .csv export");
+    const path = await askPath("Tasks to import", "a todo.txt file or a Todoist project .csv export · ~/ for home");
     if (!path?.trim()) return;
     type Summary = { format: string; tasks: number; done: number; dated: number; priorities: number; skipped: number; file: string };
     const p = await call<Summary>("task_import", { path, dry: true });
@@ -3280,7 +3292,7 @@
   /** A bank CSV's new rows proposed in the inbox as `* TODO Review ledger import` headings (#791), after a preview
    *  whose column mapping can be changed. */
   async function ledgerImport() {
-    const path = await ask("Bank CSV to import", "", "absolute path to a .csv file");
+    const path = await askPath("Bank CSV to import", "a .csv file · ~/ for home");
     if (!path?.trim()) return;
     let spec: string | null = null;
     for (;;) {
