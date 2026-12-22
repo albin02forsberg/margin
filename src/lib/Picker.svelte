@@ -78,6 +78,7 @@
   /** Resolves to the chosen item's value, the typed text (custom/plain prompt), or null on cancel. */
   export async function open(opts: PickOpts): Promise<any> {
     resolve?.(null);
+    reqId++; // results still in flight for the previous picker are stale
     if (!active) prevFocus = document.activeElement as HTMLElement | null;
     o = opts;
     items = toItems(opts.items ?? []);
@@ -93,6 +94,7 @@
     return new Promise((r) => (resolve = r));
   }
 
+  // Bumped per query and on open/close, so late source/preview results of an earlier query or picker are dropped.
   let reqId = 0;
   // Live source / preview, debounced.
   $effect(() => {
@@ -100,14 +102,18 @@
     if (!active || (!o.source && !o.preview)) return;
     const t = setTimeout(async () => {
       const id = ++reqId;
-      if (o.source) {
-        const r = await o.source(q).catch(() => []);
+      const cur = o;
+      if (cur.source) {
+        const r = await cur.source(q).catch(() => []);
         if (id !== reqId) return; // a newer query was issued while this one ran
         items = r;
         itemsFor = q;
         sel = 0;
       }
-      if (o.preview) previewText = q.trim() ? await o.preview(q).catch(() => "") : "";
+      if (cur.preview) {
+        const p = q.trim() ? await cur.preview(q).catch(() => "") : "";
+        if (id === reqId) previewText = p;
+      }
     }, 120);
     return () => clearTimeout(t);
   });
@@ -115,6 +121,7 @@
   function done(v: unknown) {
     if (!active) return;
     active = false;
+    reqId++;
     if (o.secret) query = "";
     prevFocus?.focus();
     const r = resolve;
