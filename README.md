@@ -1619,8 +1619,10 @@ becomes `[#A]`, `x 2026-01-02` a done task with `CLOSED:`, the creation date a `
 `+project` / `@context` heading tags. From Todoist: sections become plain headings with their tasks
 below, `INDENT` makes sub-tasks child headings, priority 1/2/3 becomes `[#A]`/`[#B]`/`[#C]`,
 `@labels` tags, a `YYYY-MM-DD` date a `DEADLINE:` (`SCHEDULED:` when the task also has a deadline),
-`every 2 weeks`-style dates a repeater starting today, and descriptions and notes the heading's text.
-Dates and recurrences that don't map (`due:someday`, `every monday`, business days) are kept as a
+`every 2 weeks`-style dates a repeater starting today, `every monday` a weekly repeater from the next
+Monday (today if it is one), `tomorrow`, `mon`, `next fri 9am` and the other words the date prompts
+read a plain date, and descriptions and notes the heading's text.
+Dates and recurrences that don't map (`due:someday`, `every weekday`, `every 3rd`, business days) are kept as a
 `Due:` / `Repeat:` line under the task.
 
 ### Importing highlights
