@@ -14,7 +14,7 @@
   import type { ChangeSet, ChangeSpec, EditorState } from "@codemirror/state";
   import * as ed from "$lib/editor";
   import { linkFor, asUrl, asWebUrl } from "$lib/weblink";
-  import { babelJob, resultsAt, cacheKey, resultsChange, inlineResult, resultsMode, resultsDrawer, resultsWrap, evalMode, resultsTable, tableOutput, resultsStatus, blockArgs, jobArgs, wrapCode, varsFor, valueCode, tangleFiles, runOrder, fileTarget, resultsFile, withFile, postJob } from "$lib/babel";
+  import { babelJob, resultsAt, cacheKey, resultsChange, inlineResult, resultsMode, resultsDrawer, resultsWrap, evalMode, resultsTable, tableOutput, resultsStatus, blockArgs, noteArgs, jobArgs, wrapCode, varsFor, valueCode, tangleFiles, runOrder, fileTarget, resultsFile, withFile, postJob } from "$lib/babel";
   import { svgs } from "$lib/diagram";
   import { accepted, changeLabel, hitKey, type Hit as ReplaceHit } from "$lib/replace";
   import { affectsBibKeywords, bibKeywords, citeText, type BibEntry } from "$lib/cite";
@@ -1688,7 +1688,10 @@
    *  asked again after the run, so a batch re-finds its block by index. BATCH (run all): LABEL prefixes messages,
    *  `:eval no` and a named block already run in DONE are skipped quietly, and a cancel counts as a failure. */
   async function runAt(pos: () => number, batch?: { label: string; done: Set<string> }): Promise<"ran" | "cached" | "skipped" | "failed"> {
-    const at = () => { const p = pos(); return p < 0 ? null : babelJob(view.state.doc.toString(), p, tab.path!.replace(/[\\/][^\\/]*$/, "")); };
+    // text and note of the current doc, rebuilt only when the (immutable) doc changed
+    let sd: typeof view.state.doc | undefined, st = "", sn = noteArgs("");
+    const snap = () => { if (sd !== view.state.doc) { sd = view.state.doc; st = sd.toString(); sn = noteArgs(st); } return { text: st, note: sn }; };
+    const at = () => { const p = pos(); if (p < 0) return null; const { text, note } = snap(); return babelJob(text, p, tab.path!.replace(/[\\/][^\\/]*$/, ""), note); };
     const path = tab.path!, pre = batch?.label ?? "", fail = (m: string) => (flash(pre + m), "failed" as const);
     for (let dep = true; dep; ) {
       const job = at();
@@ -1698,7 +1701,7 @@
       dep = "need" in job;
       if (batch && !dep && run.name && batch.done.has(run.name)) return "skipped"; // already ran as a :var dependency
       const lang = src.lang.toLowerCase(), what = `${dep ? `“${run.name}” (a :var needs its results first)` : `this ${src.lang} block`}`;
-      const args = jobArgs(view.state.doc.toString(), run), ev = evalMode(args);
+      const args = jobArgs(snap().text, run, snap().note), ev = evalMode(args);
       if (ev === "no") return batch && !dep ? "skipped" : fail(`${dep ? `“${run.name}”` : "This block"} has :eval no, so it doesn't run.`);
       if (lang === "mermaid") return fail("Mermaid blocks don't run: the diagram shows under the block.");
       if (!langOk(lang))
@@ -1713,7 +1716,7 @@
       const body = wrapCode(run.code, args), key = `${path}\n${lang}\n${dir}\n${body}`, code = valueCode(src.lang, body, args.results, varsFor(src.lang, vs), table); // :noweb expanded, so an edited <<ref>> asks again
       // :cache yes (not on a #+CALL: line or inline, nor :results silent / none, which keep no results): unchanged → no run.
       const cache = args.cache?.trim().toLowerCase() === "yes" && run.at === src && !run.inline && (dep || !["silent", "none"].includes(resultsMode(args)));
-      const old = cache ? resultsAt(view.state.doc.toString(), src.end)?.hash : undefined, hash = cache ? await cacheKey(run.code, run.vars, args, run.stdin) : "";
+      const old = cache ? resultsAt(snap().text, src.end)?.hash : undefined, hash = cache ? await cacheKey(run.code, run.vars, args, run.stdin) : "";
       if (cache && !dep && old === hash) { flash(pre + "Cached (unchanged)."); return "cached"; }
       if (!(await agreed(path, key, what, dir, code, run.stdin, ev))) return batch ? fail("cancelled; stopped.") : "failed";
       flash(`${pre}Running ${dep ? `“${run.name}”` : `the ${src.lang} block`}…`);
@@ -1722,9 +1725,9 @@
       // can't run, fails or is cancelled, the result before it is written (no cache hash) and the error shows.
       let postErr = "";
       for (let a = args, chain = run.name ? [run.name] : []; r.exit === 0 && a.post?.trim(); ) {
-        const pj = postJob(view.state.doc.toString(), a.post, table ? tableOutput(r.output, run.header) ?? r.output : r.output, chain, path.replace(/[\\/][^\\/]*$/, ""));
+        const pj = postJob(snap().text, a.post, table ? tableOutput(r.output, run.header) ?? r.output : r.output, chain, path.replace(/[\\/][^\\/]*$/, ""), snap().note);
         if ("error" in pj) { postErr = pj.error; break; }
-        const pa = jobArgs(view.state.doc.toString(), pj), pev = evalMode(pa), pd = pa.dir?.trim() ?? "", pb = wrapCode(pj.code, pa), who = `:post “${pj.name}”`;
+        const pa = jobArgs(snap().text, pj, snap().note), pev = evalMode(pa), pd = pa.dir?.trim() ?? "", pb = wrapCode(pj.code, pa), who = `:post “${pj.name}”`;
         const no = pev === "no" ? "has :eval no" : !langOk(pj.src.lang) ? `is ${pj.src.lang || "no"} code, not listed under “Run code blocks” in Settings` : "";
         if (no) { postErr = `${who} ${no}; the result is the block's own.`; break; }
         const pc = valueCode(pj.src.lang, pb, pa.results, varsFor(pj.src.lang, pj.vars), resultsTable(pa));
@@ -1742,7 +1745,7 @@
         return fail("The block changed while it ran; result not written.");
       if (run.name) batch?.done.add(run.name);
       // :results silent / none leave the note alone (a dependency always writes, or :var could never read it).
-      const mode = dep ? "replace" : resultsMode(jobArgs(view.state.doc.toString(), now));
+      const mode = dep ? "replace" : resultsMode(jobArgs(snap().text, now, snap().note));
       if (mode === "silent" || mode === "none") {
         if (postErr) return fail("⚠ " + postErr);
         flash(pre + resultsStatus(mode, r.exit, r.output));
@@ -1755,7 +1758,8 @@
       const t = table && r.exit === 0 && !fp ? tableOutput(r.output, now.header) : null; // anything else stays `: ` lines
       const link = r.exit === 0 && typeof ft === "string" ? ft : ""; // a failed run writes its output instead
       // Inline: one line after the form (no :wrap, table or append), else #+RESULTS: under the block / #+CALL: line.
-      view.dispatch({ changes: now.inline ? inlineResult(view.state.doc.toString(), now.inline, r.output, link) : resultsChange(view.state.doc.toString(), now.at, t ?? r.output, now.name, mode === "append", resultsWrap(blockArgs(view.state.doc.toString(), now.src)), r.exit === 0 && !postErr ? hash : "", t != null, link, now.header != null, resultsDrawer(blockArgs(view.state.doc.toString(), now.src))) });
+      const { text: cur, note: cn } = snap(), ba = blockArgs(cur, now.src, cn);
+      view.dispatch({ changes: now.inline ? inlineResult(cur, now.inline, r.output, link) : resultsChange(cur, now.at, t ?? r.output, now.name, mode === "append", resultsWrap(ba), r.exit === 0 && !postErr ? hash : "", t != null, link, now.header != null, resultsDrawer(ba)) });
       if (r.exit !== 0) return fail(`⚠ ${dep ? `“${run.name}”` : "The block"} ${r.exit == null ? "was stopped" : `exited with ${r.exit}`}.`);
       if (postErr) return fail("⚠ " + postErr);
       const made = !link || (await call<{ exists: boolean }>("babel_file", { note: path, rel: link }).then((f) => f.exists, () => false));
@@ -1773,11 +1777,13 @@
     const ks = all.flatMap((p, k) => (!r || (p >= r.from && p < r.to) ? [k] : []));
     if (!ks.length) return flash(`No code blocks to run in this ${subtree ? "subtree" : "note"}.`);
     const batch = { label: "", done: new Set<string>() }, n = { ran: 0, cached: 0 };
+    let od: typeof view.state.doc | undefined, oo: number[] = [];
+    const order = () => { if (od !== view.state.doc) { od = view.state.doc; oo = runOrder(view.state.doc.toString()); } return oo; }; // per doc version
     for (const k of ks) {
-      const p = tab?.path === path ? runOrder(view.state.doc.toString())[k] : undefined;
+      const p = tab?.path === path ? order()[k] : undefined;
       if (p == null) return flash("The note changed; stopped running code blocks.");
       batch.label = `Block at line ${view.state.doc.lineAt(p).number}: `;
-      const s = await runAt(() => runOrder(view.state.doc.toString())[k] ?? -1, batch);
+      const s = await runAt(() => order()[k] ?? -1, batch);
       if (s === "failed") return;
       if (s !== "skipped") n[s]++;
     }

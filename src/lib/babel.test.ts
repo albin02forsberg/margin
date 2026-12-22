@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { srcAt, srcBlocks, resultsChange, diagramKey, headerArgs, tangleFiles, parseVars, named, callAt, babelJob, tableInput, shellVars, varsFor, valueCode, blockArgs, fileArgs, expandNoweb, resultsMode, resultsDrawer, resultsWrap, evalMode, wrapCode, resultsStatus, resultsAt, cacheKey, tableOutput, resultsTable, runOrder, fileTarget, resultsFile, withFile, inlineForms, inlineAt, inlineResult, jobArgs, postJob, type Tangled, type Job } from "./babel.ts";
+import { srcAt, srcBlocks, resultsChange, diagramKey, headerArgs, tangleFiles, parseVars, named, callAt, babelJob, tableInput, shellVars, varsFor, valueCode, blockArgs, fileArgs, expandNoweb, resultsMode, resultsDrawer, resultsWrap, evalMode, wrapCode, resultsStatus, resultsAt, cacheKey, tableOutput, resultsTable, runOrder, fileTarget, resultsFile, withFile, inlineForms, inlineAt, inlineResult, jobArgs, postJob, noteArgs, type Tangled, type Job } from "./babel.ts";
 import { execFileSync } from "node:child_process";
 
 test("headerArgs reads :key value pairs, quoted values and bare keys", () => {
@@ -834,4 +834,11 @@ test("resultsDrawer and resultsWrap read :results words", () => {
   assert.equal(resultsWrap({ results: "org" }), "src org");
   assert.equal(resultsWrap({ results: "org", wrap: "quote" }), "quote");
   assert.equal(resultsWrap({}), undefined);
+});
+
+test("a passed note gives the same job as computing it", () => {
+  const t = "#+PROPERTY: header-args :var a=1\n#+NAME: x\n#+BEGIN_SRC sh\necho $a\n#+END_SRC\n\n#+BEGIN_SRC sh :post x(this=*this*)\necho hi\n#+END_SRC\n";
+  const pos = t.lastIndexOf("echo hi"), note = noteArgs(t);
+  assert.deepEqual(babelJob(t, pos, "", note), babelJob(t, pos));
+  assert.deepEqual(postJob(t, "x(this=*this*)", "hi", [], "", note), postJob(t, "x(this=*this*)", "hi", []));
 });
