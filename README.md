@@ -169,7 +169,10 @@ asks for a deck, which can be all cards, one note's, or one tag's (own or inheri
 `#+filetags`), each listed with its due and total counts. The picker is skipped when all the cards are in one
 untagged note. It then reviews that deck's due cards: `Space`/`Enter` shows the answer, then `1`–`4` grades it
 (again / hard / good / easy; "again" comes back later in the session). A line under the header shows
-the deck's forecast: due now, new (never reviewed), due tomorrow, and due in the next 7 days. Scheduling is a simple
+the deck's forecast: due now, new (never reviewed), due tomorrow, and due in the next 7 days.
+`drill_new_per_day` (Settings → Flashcards, default 20, 0 = no limit) caps how many new cards a day
+brings in; the rest wait, shown as `new 20 (of 300)`. The count of new cards reviewed today is kept
+on this machine, not in the notes, so it isn't shared between synced machines. Scheduling is a simple
 SM-2 variant stored in the card's drawer (`:DRILL_DUE:`, `:DRILL_INTERVAL:` in days,
 `:DRILL_EASE:`), so it stays plain text; cards under `:ARCHIVE:` are skipped and `Space n u`
 undoes the last grade. Cloze cards: write the fact once in the card's text and wrap what to

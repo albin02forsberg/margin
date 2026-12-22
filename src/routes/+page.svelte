@@ -51,7 +51,7 @@
   import WhatsNew from "$lib/WhatsNew.svelte";
   import Rhythm from "$lib/Rhythm.svelte";
   import Activity from "$lib/Activity.svelte";
-  import { decks as drillDecks, due as drillDue, forecast as drillForecast, forecastLine, grade as drillGrade, propValue as drillProps, type Card } from "$lib/drill";
+  import { capNew, decks as drillDecks, due as drillDue, forecast as drillForecast, forecastLine, grade as drillGrade, propValue as drillProps, type Card } from "$lib/drill";
   import Projects from "$lib/Projects.svelte";
   import Ledger from "$lib/Ledger.svelte";
   import Habits from "$lib/Habits.svelte";
@@ -2646,12 +2646,18 @@
     // One note and no tags: every deck is "All", so there is nothing to pick.
     const deck = all.length <= 2 ? all[0] : await pick({ prompt: "Review a deck", items: all.map((d) => ({ label: d.label, value: d, detail: `${drillDue(d.cards, today).length} due of ${d.cards.length}` })) });
     if (!deck) return;
-    const cards = drillDue(deck.cards, today), info = `${deck.label} · ${forecastLine(drillForecast(deck.cards, today))}`;
-    if (!cards.length) return flash(`No flashcards due · ${info}`);
+    // New cards reviewed today, per machine (not in the notes, #1651).
+    const saved = JSON.parse(localStorage.getItem("drill-new") || "{}"), seen = new Set<Card>();
+    let introduced = saved.date === today ? +saved.n || 0 : 0;
+    const { cards, held } = capNew(drillDue(deck.cards, today), introduced, +(cfg?.config.drill_new_per_day ?? 20));
+    const info = `${deck.label} · ${forecastLine(drillForecast(deck.cards, today), held)}`;
+    if (!cards.length) return flash(`No flashcards due · ${info}${held ? ` · ${held} new held back until tomorrow` : ""}`);
     const n = await drill!.open(cards, async (c, g) => {
       // The file may have changed since the cards were collected: only grade the same heading.
       if ((await heading(c))?.title !== c.title) return flash(`Skipped "${c.title}": the note changed`), false;
-      return recorded(() => edit(c, "prop", drillProps(drillGrade(c, g, today)))).then(() => true, (e) => (flash(`${e}`), false));
+      const ok = await recorded(() => edit(c, "prop", drillProps(drillGrade(c, g, today)))).then(() => true, (e) => (flash(`${e}`), false));
+      if (ok && !c.due && !seen.has(c)) seen.add(c), localStorage.setItem("drill-new", JSON.stringify({ date: today, n: ++introduced }));
+      return ok;
     }, info);
     if (n) flash(`Reviewed ${n} card${n === 1 ? "" : "s"}`);
   }

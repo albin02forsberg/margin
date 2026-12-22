@@ -82,5 +82,14 @@ export function forecast(cards: Card[], today: string) {
   return { due: n((d) => d <= today), new: cards.filter((c) => !c.due).length, tomorrow: n((d) => d === tomorrow), week: n((d) => d > today && d <= week) };
 }
 
-/** "Due now 3 · new 2 · tomorrow 1 · next 7 days 4". */
-export const forecastLine = (f: ReturnType<typeof forecast>) => `Due now ${f.due} · new ${f.new} · tomorrow ${f.tomorrow} · next 7 days ${f.week}`;
+/** "Due now 3 · new 2 · tomorrow 1 · next 7 days 4", or "new 2 (of 5)" when HELD new ones wait for the daily cap. */
+export const forecastLine = (f: ReturnType<typeof forecast>, held = 0) =>
+  `Due now ${f.due} · new ${held ? `${f.new - held} (of ${f.new})` : f.new} · tomorrow ${f.tomorrow} · next 7 days ${f.week}`;
+
+/** CARDS with at most LIMIT new ones a day, INTRODUCED of them already reviewed today (0 = no limit);
+ *  HELD: the new ones left for another day. */
+export function capNew(cards: Card[], introduced: number, limit: number) {
+  let room = limit ? Math.max(0, limit - introduced) : Infinity;
+  const kept = cards.filter((c) => c.due || room-- > 0);
+  return { cards: kept, held: cards.length - kept.length };
+}
