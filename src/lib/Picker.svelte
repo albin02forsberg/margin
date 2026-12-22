@@ -65,6 +65,8 @@
       .map(([, it]) => it);
   });
 
+  const emptyText = $derived(o.source && !query ? "Start typing…" : (o.allowCustom ? `↵ use “${query}”` : "No matches"));
+
   export const isOpen = () => active;
   /** Closes the picker as if cancelled (a progress prompt whose work finished). */
   export const close = () => done(null);
@@ -138,24 +140,25 @@
 
 {#if active}
   <div class="backdrop" onmousedown={() => done(null)} role="presentation"></div>
-  <div class="picker">
+  <div class="picker" role="dialog" aria-modal="true" aria-label={o.prompt}>
     <label>
       <span>{o.prompt}</span>
-      <input bind:this={input} bind:value={query} type={o.secret ? "password" : "text"} autocomplete="off" oninput={() => (sel = 0)} onkeydown={key} onblur={() => document.hasFocus() && done(null)} spellcheck="false" />
+      <input bind:this={input} bind:value={query} type={o.secret ? "password" : "text"} autocomplete="off" role={o.secret ? undefined : "combobox"} aria-expanded={o.secret ? undefined : hasList} aria-controls={hasList ? "picker-list" : undefined} aria-autocomplete={hasList ? "list" : undefined} aria-activedescendant={hasList && filtered.length ? "picker-opt-" + sel : undefined} oninput={() => (sel = 0)} onkeydown={key} onblur={() => document.hasFocus() && done(null)} spellcheck="false" />
     </label>
     {#if o.body}<pre class="body">{o.body}</pre>{/if}
     {#if previewText}<div class="preview" class:bad={previewText.startsWith("✗")}>{previewText}</div>{/if}
     {#if hasList}
-      <ul bind:this={list} role="listbox">
+      <ul bind:this={list} id="picker-list" role="listbox">
         {#each filtered as it, i}
-          <li role="option" aria-selected={i === sel} class:sel={i === sel} class:dim={it.dim} class:warn={it.warn} onmousedown={(e) => { e.preventDefault(); done(it.value); }}>
+          <li id={"picker-opt-" + i} role="option" aria-selected={i === sel} class:sel={i === sel} class:dim={it.dim} class:warn={it.warn} onmousedown={(e) => { e.preventDefault(); done(it.value); }}>
             <span>{it.label}</span>{#if it.detail}<small>{it.detail}</small>{/if}
           </li>
         {/each}
         {#if !filtered.length}
-          <li class="empty">{o.source && !query ? "Start typing…" : (o.allowCustom ? `↵ use “${query}”` : "No matches")}</li>
+          <li class="empty" aria-hidden="true">{emptyText}</li>
         {/if}
       </ul>
+      <span class="sr" role="status">{filtered.length ? "" : emptyText}</span>
     {/if}
     <footer>{o.hint ?? ""}{o.hint ? " · " : ""}↵ choose{o.allowCustom && hasList ? " · Ctrl+↵ use typed text" : ""} · ↑↓ move · Esc cancel</footer>
   </div>
@@ -187,5 +190,6 @@
   li.empty { color: var(--dim); cursor: default; }
   li.dim > span { color: var(--dim); }
   li.warn > small { color: var(--todo); }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   footer { padding: 6px 14px; font-size: var(--fs-xs); color: var(--dim); border-top: 1px solid var(--border); }
 </style>
