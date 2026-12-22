@@ -91,11 +91,11 @@ export function resultsAt(text: string, end: number): { from: number; to: number
   return { from: base + ls[i].from, to: base + ls[j - 1].to, body: resultBody(ls, i + 1, j), head: ls[i].text, hash: h[1]?.slice(1, -1) ?? "", colon: j > i + 1 && /^\s*:( |$)/.test(ls[i + 1].text), empty: j === i + 1 };
 }
 
-/** `:cache yes`'s key for a run: SHA-1 (hex) of the expanded CODE, the resolved VARS and the header ARGS but `:cache`.
- *  Not Emacs' hash, only a stable one: a hash Emacs wrote misses once and is rewritten. */
-export async function cacheKey(code: string, vars: Var[], args: Record<string, string>): Promise<string> {
+/** `:cache yes`'s key for a run: SHA-1 (hex) of the expanded CODE, the resolved VARS, the header ARGS but `:cache` and
+ *  the `:stdin` text (STDIN; none keeps older keys). Not Emacs' hash, only a stable one: a hash Emacs wrote misses once and is rewritten. */
+export async function cacheKey(code: string, vars: Var[], args: Record<string, string>, stdin?: string): Promise<string> {
   const a = Object.entries(args).filter(([k]) => k !== "cache").sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0));
-  const d = await crypto.subtle.digest("SHA-1", new TextEncoder().encode(JSON.stringify([code, vars, a])));
+  const d = await crypto.subtle.digest("SHA-1", new TextEncoder().encode(JSON.stringify(stdin == null ? [code, vars, a] : [code, vars, a, stdin])));
   return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
@@ -292,11 +292,11 @@ export function callAt(text: string, pos: number): Call | null {
   return m ? { name: m[2], args: parseVars(m[3] ?? ""), indent: m[1], end } : null;
 }
 
-/** A run Ctrl+Enter does: block SRC with shell variables VARS, its results written under AT (the block, or the
+/** A run Ctrl+Enter does: block SRC with shell variables VARS (and input STDIN, from `:stdin`), its results written under AT (the block, or the
  *  `#+CALL:` line) as `#+RESULTS: NAME` (unnamed when NAME is ""). CODE: SRC's code, `:noweb` references expanded.
  *  HEADER: the header row `tableInput` split off the first table `:var`, put back on a table result (org's default).
  *  INLINE: an inline `src_` / `call_` form ran (its range and header args), whose result goes after it (`inlineResult`). */
-export type Job = { src: Src; code: string; vars: Var[]; at: Pick<Src, "indent" | "end">; name: string; header?: string; inline?: { from: number; to: number; head: string } };
+export type Job = { src: Src; code: string; vars: Var[]; at: Pick<Src, "indent" | "end">; name: string; header?: string; stdin?: string; inline?: { from: number; to: number; head: string } };
 
 /** An inline form in a line (org-babel inline): `src_LANG[header]{code}` (braces balanced) or
  *  `call_NAME[header](args)[header]`, starting the line or after a character that is no word character nor `-`, so
@@ -516,11 +516,27 @@ export function resolveVars(text: string, pairs: [string, string][], stack: stri
     const fl = n.result != null ? fileLink(n.result, dir) : null;
     if (fl != null) { vars.push([k, fl, "str"]); continue; }
     if (n.result != null) { const t = tableInput(n.result, args); vars.push(t.header == null ? [k, t.text, "ref"] : [k, t.text, "ref", t.header]); continue; }
-    const d = resolveVars(text, blockVars(text, n.src!, note), [...stack, v], note, blockArgs(text, n.src!, note), dir), c = expandNoweb(text, n.src!, "run", note);
+    const ba = blockArgs(text, n.src!, note), d = resolveVars(text, blockVars(text, n.src!, note), [...stack, v], note, ba, dir), c = expandNoweb(text, n.src!, "run", note);
     if ("error" in c) return c;
-    return "vars" in d ? { need: { src: n.src!, code: c.code, vars: d.vars, at: n.src!, name: v, header: headerOf(d.vars) } } : d;
+    if (!("vars" in d)) return d;
+    const si = stdinOf(text, ba, [...stack, v], note, dir);
+    return "need" in si || "error" in si ? si : { need: { src: n.src!, code: c.code, vars: d.vars, at: n.src!, name: v, header: headerOf(d.vars), ...si } };
   }
   return { vars };
+}
+
+/** `:stdin NAME` in ARGS: NAME's results, resolved as a `:var` is (so a block without results comes first as `need`),
+ *  as the block's input. A table goes whole (`:colnames` / `:rownames` still apply) as tab-separated rows, rules
+ *  dropped, as ob-shell feeds it; the text ends in a newline, so `wc -l` counts every line. `{}` without `:stdin`. */
+function stdinOf(text: string, args: Record<string, string>, stack: string[], note: NoteArgs, dir: string): { stdin?: string } | { need: Job } | { error: string } {
+  const v = args.stdin?.trim();
+  if (!v) return {};
+  const r = resolveVars(text, [["stdin", v]], stack, note, { colnames: "no", ...args, hlines: "no" }, dir);
+  if ("error" in r) return { error: r.error.replace(/^:var stdin=/, ":stdin ") };
+  if ("need" in r) return r;
+  const [, t, kind] = r.vars[0], rows = kind === "ref" ? tableRows(t) : null;
+  const s = rows ? rows.filter((x) => x).map((x) => x!.join("\t")).join("\n") : t;
+  return { stdin: s && !s.endsWith("\n") ? s + "\n" : s };
 }
 
 /** JOB's header args: its block's (`blockArgs`), an inline form's own over them. */
@@ -542,7 +558,9 @@ export function babelJob(text: string, pos: number, dir = ""): Job | { need: Job
   const r = resolveVars(text, [...pairs], name ? [name] : [], note, args, dir), c = src.inline ? { code: src.code } : expandNoweb(text, src, "run", note);
   if ("error" in c) return c;
   if (!("vars" in r)) return r;
-  return { src, code: c.code, vars: r.vars, at: inline ? { indent: "", end: inline.to } : call ?? src, name: here ? name : "", header: headerOf(r.vars), ...(inline && { inline }) };
+  const si = stdinOf(text, args, name ? [name] : [], note, dir);
+  if ("need" in si || "error" in si) return si;
+  return { src, code: c.code, vars: r.vars, at: inline ? { indent: "", end: inline.to } : call ?? src, name: here ? name : "", header: headerOf(r.vars), ...si, ...(inline && { inline }) };
 }
 
 /** VARS as `sh` assignments to put before a block's code, each value single-quoted (`'` as `'\''`), so `$()`,

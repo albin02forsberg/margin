@@ -107,6 +107,10 @@ test("cacheKey is a stable SHA-1 of code, vars and header args (not :cache)", as
   assert.notEqual(await cacheKey("echo 2", [["x", "1", "num"]], { results: "output" }), k, "code");
   assert.notEqual(await cacheKey("echo 1", [["x", "2", "num"]], { results: "output" }), k, "a :var value");
   assert.notEqual(await cacheKey("echo 1", [["x", "1", "num"]], { results: "output", dir: "a" }), k, "a header arg");
+  assert.equal(await cacheKey("echo 1", [["x", "1", "num"]], { results: "output" }, undefined), k, "no :stdin keeps the key");
+  const s = await cacheKey("echo 1", [["x", "1", "num"]], { results: "output" }, "a\n");
+  assert.notEqual(s, k, ":stdin text");
+  assert.notEqual(await cacheKey("echo 1", [["x", "1", "num"]], { results: "output" }, "b\n"), s, "changed :stdin text");
 });
 
 test("fileArgs ignores #+PROPERTY inside closed blocks, but not after an unclosed #+begin_", () => {
@@ -353,6 +357,25 @@ test("babelJob reports unknown names, cycles and dependency chains without runni
   assert.equal(need(babelJob("#+CALL: a()\n" + a + b + c, 3)), "c");
   assert.deepEqual(babelJob(blk("a", "x=b") + blk("b", "y=c") + blk("c", "z=a"), 20), { error: ":var z=a is a cycle (a → b → c → a); nothing ran." });
   assert.deepEqual(babelJob(blk("a", "1x=2"), 20), { error: ":var 1x: not a shell variable name." });
+});
+
+test(":stdin NAME feeds the named results as the block's input, resolved like a :var", () => {
+  const run = (head: string, rest = "") => babelJob(`#+begin_src sh ${head}\nwc -l\n#+end_src\n${rest}`, 3);
+  const stdin = (j: unknown) => (j as Job).stdin;
+  assert.equal(stdin(run("")), undefined);
+  assert.equal(stdin(run(":stdin data", "#+NAME: data\n: a\n: b\n")), "a\nb\n", "text, one trailing newline");
+  const tbl = "#+NAME: t\n| n | v |\n|---+---|\n| a | 1 |\n| b | 2 |\n";
+  assert.equal(stdin(run(":stdin t", tbl)), "n\tv\na\t1\nb\t2\n", "a table whole, tab-separated, rules dropped");
+  assert.equal(stdin(run(":stdin t :colnames yes", tbl)), "a\t1\nb\t2\n", ":colnames still applies");
+  assert.deepEqual(run(":stdin ghost"), { error: ":stdin ghost: no #+NAME: ghost in this note; nothing ran." });
+  const self = "#+NAME: me\n#+begin_src sh :stdin me\ncat\n#+end_src\n#+RESULTS: me\n: 1\n";
+  assert.deepEqual(babelJob(self, 15), { error: ":stdin me is a cycle (me → me); nothing ran." });
+  // A block without results runs first; its own :stdin comes along.
+  const dep = "#+NAME: gen\n#+begin_src sh :stdin seed\ncat\n#+end_src\n\n#+NAME: seed\n: s\n";
+  const j = run(":stdin gen", dep) as { need: Job };
+  assert.equal(j.need.name, "gen");
+  assert.equal(j.need.stdin, "s\n");
+  assert.equal(stdin(run(":stdin gen", dep.replace("\n\n#+NAME: seed", "\n#+RESULTS: gen\n: out\n\n#+NAME: seed"))), "out\n");
 });
 
 test("resultsChange writes #+RESULTS: name and replaces it on a rerun", () => {
