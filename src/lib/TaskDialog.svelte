@@ -3,6 +3,7 @@
 </script>
 
 <script lang="ts">
+  import { trapTab } from "$lib/focustrap";
   // "New task" form. SUBMIT throws to keep the dialog open with an error.
   import { invoke } from "@tauri-apps/api/core";
   import { tick } from "svelte";
@@ -89,6 +90,7 @@
   });
 
   function key(e: KeyboardEvent) {
+    trapTab(e, e.currentTarget as HTMLElement);
     e.stopPropagation();
     if (e.key === "Escape") close();
     else if (e.key === "Enter" && !(e.target instanceof HTMLSelectElement)) save();
@@ -102,7 +104,7 @@
 
 {#if active}
   <div class="backdrop" onmousedown={close} role="presentation"></div>
-  <div class="dialog" onkeydown={key} role="dialog" aria-label="New task" tabindex="-1">
+  <div class="dialog" onkeydown={key} role="dialog" aria-modal="true" aria-label="New task" tabindex="-1">
     <h2>New task</h2>
     <input class="title" bind:this={titleInput} bind:value={spec.title} placeholder="What needs to be done?" spellcheck="false" />
     {#if qdate || qa.tags.length || qa.priority}

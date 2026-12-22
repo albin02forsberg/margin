@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { trapTab } from "$lib/focustrap";
   // Flashcard review: the question, Space/Enter reveals the answer, 1-4 grades it; "again" comes back at the end; s skips, b buries until tomorrow, e stops and opens the card's note.
   import { tick } from "svelte";
   import { cloze, summarise, type Card, type Grade } from "./drill";
@@ -73,6 +74,7 @@
   }
 
   function key(e: KeyboardEvent) {
+    trapTab(e, e.currentTarget as HTMLElement);
     e.stopPropagation();
     if (summary) { if (e.key !== "Escape" && e.key !== "Enter") return e.preventDefault(); close(); }
     else if (e.key === "Escape") finish();
@@ -87,7 +89,7 @@
 
 {#if active && (queue[0] || summary)}
   <div class="backdrop" onmousedown={() => (summary ? close() : finish())} role="presentation"></div>
-  <div class="dialog" bind:this={box} onkeydown={key} role="dialog" aria-label="Flashcard review" tabindex="-1">
+  <div class="dialog" bind:this={box} onkeydown={key} role="dialog" aria-modal="true" aria-label="Flashcard review" tabindex="-1">
     {#if summary}
       <h2>Review done</h2>
       <div class="q">{summary.n} card{summary.n === 1 ? "" : "s"} reviewed in {summary.time}</div>

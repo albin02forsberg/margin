@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { trapTab } from "$lib/focustrap";
   // Activity calendar (#916): clocked hours (or tasks closed, notes edited, habits done, #919) per day over a year,
   // GitHub-style; read-only, Enter opens a day's timeline.
   import { tick } from "svelte";
@@ -50,6 +51,7 @@
   }
 
   async function key(e: KeyboardEvent) {
+    trapTab(e, e.currentTarget as HTMLElement);
     e.stopPropagation();
     const mv: Record<string, number> = { h: -7, ArrowLeft: -7, l: 7, ArrowRight: 7, k: -1, ArrowUp: -1, j: 1, ArrowDown: 1 };
     if (e.key === "Escape") close();
@@ -64,7 +66,7 @@
 
 {#if active}
   <div class="backdrop" onmousedown={close} role="presentation"></div>
-  <div class="dialog activity" bind:this={box} onkeydown={key} role="dialog" aria-label="Activity calendar" tabindex="-1">
+  <div class="dialog activity" bind:this={box} onkeydown={key} role="dialog" aria-modal="true" aria-label="Activity calendar" tabindex="-1">
     <header><h2>Activity {year}</h2><span class="dim">{what}</span></header>
     <p class="summary">{unit(measure, total)} in total · {nActive} active day{nActive === 1 ? "" : "s"} · longest streak {st.longest} d{year === +today.slice(0, 4) ? ` · current streak ${st.current} d` : ""}</p>
     <div class="grid" role="grid" aria-label="{what} per day">

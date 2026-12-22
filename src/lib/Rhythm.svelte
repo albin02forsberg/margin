@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { trapTab } from "$lib/focustrap";
   // When do I work (#738): average clocked minutes per weekday x hour of day over a range; read-only.
   import { tick } from "svelte";
   import { DAYS, hourSpan, mins, shade, summary, type Rhythm } from "./rhythm";
@@ -42,6 +43,7 @@
   }
 
   async function key(e: KeyboardEvent) {
+    trapTab(e, e.currentTarget as HTMLElement);
     if ((e.target as HTMLElement).closest("select")) return;
     e.stopPropagation();
     const [d, h] = sel, mv: Record<string, [number, number]> = { h: [0, -1], ArrowLeft: [0, -1], l: [0, 1], ArrowRight: [0, 1], k: [-1, 0], ArrowUp: [-1, 0], j: [1, 0], ArrowDown: [1, 0] };
@@ -55,7 +57,7 @@
 
 {#if active}
   <div class="backdrop" onmousedown={close} role="presentation"></div>
-  <div class="dialog rhythm" bind:this={box} onkeydown={key} role="dialog" aria-label="When do I work" tabindex="-1">
+  <div class="dialog rhythm" bind:this={box} onkeydown={key} role="dialog" aria-modal="true" aria-label="When do I work" tabindex="-1">
     <header>
       <h2>When do I work</h2>
       {#each ranges as [k, label]}<button type="button" class:on={k === range} onclick={() => ((range = k), reload())}>{label}</button>{/each}

@@ -54,6 +54,18 @@ describe("Margin", () => {
     await noPicker();
   });
 
+  it("modal dialogs are aria-modal and keep Tab focus inside (#1684)", async () => {
+    await browser.keys([Key.Ctrl, "n"]);
+    assert.equal(await browser.$(".dialog").getAttribute("aria-modal"), "true");
+    await browser.$(".dialog input.title").click();
+    for (let i = 0; i < 40; i++) {
+      await browser.keys(Key.Tab);
+      assert.ok(await browser.execute(() => !!document.activeElement?.closest(".dialog")), "focus left the dialog");
+    }
+    await browser.keys(Key.Escape);
+    await browser.waitUntil(async () => !(await browser.$(".dialog").isExisting()));
+  });
+
   it("\"Show what's new\" opens the kept release notes (#513)", async () => {
     const { version } = JSON.parse(readFileSync(join(import.meta.dirname, "../src-tauri/tauri.conf.json"), "utf8"));
     await browser.execute((v) => localStorage.setItem("last-notes", JSON.stringify({ from: "0.0.1", to: v, body: "### Features\n- zoom" })), version);
