@@ -217,6 +217,7 @@ fn result_end(ls: &[&str], mut j: usize) -> usize {
 /// from `#+PROPERTY: header-args[:LANG][+]`, then the `:header-args[:LANG]:` properties of the headings above the block
 /// (outermost first), then the `#+HEADER:` lines above it, then the begin line (last wins).
 /// No `:exports` (or an unknown value) keeps both, as Margin always exported; mermaid diagrams are left alone.
+/// Inline forms on text lines go through `inline_exports`, defaulting to `results` as in org.
 pub fn apply_exports(text: &str) -> String {
     use regex::Regex;
     use std::collections::HashMap;
@@ -227,7 +228,7 @@ pub fn apply_exports(text: &str) -> String {
     static RESULTS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^\s*#\+results(\[[^\]]*\])?:").unwrap());
     static PLAN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*(SCHEDULED|DEADLINE|CLOSED):").unwrap());
     static DRAWER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^\s*:header-args(?::([^\s:+]+))?:(?:\s+(.*))?$").unwrap());
-    if !text.to_lowercase().contains(":exports") {
+    if !text.to_lowercase().contains(":exports") && !["src_", "call_", "{{{results("].iter().any(|s| text.contains(s)) {
         return text.to_string();
     }
     let ls: Vec<&str> = text.split_inclusive('\n').collect();
@@ -267,6 +268,13 @@ pub fn apply_exports(text: &str) -> String {
     };
     let mut heads: Vec<(usize, HashMap<String, Option<String>>)> = Vec::new(); // the headings above line I, outermost first
     let mut keep = vec![true; ls.len()];
+    let mut rep: HashMap<usize, String> = HashMap::new(); // text lines with inline forms rewritten
+    // The `:exports` of language LANG under HEADS: file properties, then the headings' drawers, then OWN (last wins).
+    let pick = |heads: &[(usize, HashMap<String, Option<String>>)], lang: &str, own: &mut dyn Iterator<Item = String>| {
+        let at = |l: &str| file.get(l).cloned().flatten();
+        let sub = heads.iter().flat_map(|(_, d)| [d.get("").cloned().flatten(), d.get(lang).cloned().flatten()]).flatten();
+        at("").into_iter().chain(at(lang)).chain(sub).chain(own).last()
+    };
     let mut i = 0;
     while i < ls.len() {
         let t = low(i);
@@ -274,6 +282,13 @@ pub fn apply_exports(text: &str) -> String {
             if let Some(n) = level(i) {
                 heads.retain(|h| h.0 < n);
                 heads.push((n, drawer(i + 1)));
+            }
+            let t = t.trim();
+            if !(t == "#" || t.starts_with("#+") || t.starts_with("# ") || t == ":" || t.starts_with(": ")) {
+                let mode = |lang: &str, head: &str| pick(&heads, lang, &mut exports_arg(head).into_iter()).unwrap_or_else(|| "results".into());
+                if let Some(l) = inline_exports(ls[i], &mode) {
+                    rep.insert(i, l);
+                }
             }
             i += 1;
             continue;
@@ -287,10 +302,8 @@ pub fn apply_exports(text: &str) -> String {
         let after = ls[i].trim().get("#+begin_src".len()..).unwrap_or("");
         let lang = after.split_whitespace().next().unwrap_or("").to_lowercase();
         let a = (0..i).rev().take_while(|&k| AFFIL.is_match(ls[k])).last().unwrap_or(i);
-        let hs = (a..i).filter_map(|k| HEADER.captures(ls[k]).and_then(|c| exports_arg(&c[1])));
-        let at = |l: &str| file.get(l).cloned().flatten();
-        let sub = heads.iter().flat_map(|(_, d)| [d.get("").cloned().flatten(), d.get(&lang).cloned().flatten()]).flatten();
-        let mode = at("").into_iter().chain(at(&lang)).chain(sub).chain(hs).chain(exports_arg(after)).last().unwrap_or_default();
+        let mut hs = (a..i).filter_map(|k| HEADER.captures(ls[k]).and_then(|c| exports_arg(&c[1]))).chain(exports_arg(after));
+        let mode = pick(&heads, &lang, &mut hs).unwrap_or_default();
         let r = (j + 1..ls.len()).find(|&k| !ls[k].trim().is_empty()).filter(|&k| RESULTS.is_match(ls[k]));
         let res = r.map(|r| (r, result_end(&ls, r + 1)));
         if lang != "mermaid" {
@@ -303,7 +316,67 @@ pub fn apply_exports(text: &str) -> String {
         }
         i = res.map_or(j + 1, |(_, e)| e);
     }
-    ls.iter().zip(keep).filter(|x| x.1).map(|x| *x.0).collect()
+    ls.iter().enumerate().filter(|x| keep[x.0]).map(|(k, l)| rep.get(&k).map_or(*l, String::as_str)).collect()
+}
+
+/// Line L (a text line) with its inline `src_LANG[hdr]{code}` / `call_NAME[hdr](args)[hdr]` forms, as `inlineForms`
+/// in babel.ts finds them, and the ` {{{results(X)}}}` after each as export shows them under MODE (of the form's
+/// language, "" for a call, and its own header args): `code` gives `~code~` (a call has none), `results` X, `both`
+/// both, `none` nothing. A form that never ran (no results) stays as written unless MODE drops or replaces it; a lone
+/// results macro becomes X. Forms in `=verbatim=` / `~code~` spans stay. None: nothing changed.
+fn inline_exports(l: &str, mode: &dyn Fn(&str, &str) -> String) -> Option<String> {
+    use regex::Regex;
+    use std::sync::LazyLock;
+    static FORM: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"src_([^\s\[\]{}]+)(?:\[([^\]]*)\])?\{|call_[^\s()\[\]]+(?:\[([^\]]*)\])?\([^)]*\)(?:\[([^\]]*)\])?").unwrap());
+    static SPAN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?:^|[\s({'"])(=[^\s=~](?:.*?\S)?=|~[^\s=~](?:.*?\S)?~)"#).unwrap());
+    static AFTER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[ \t]*\{\{\{results\((.*?)\)\}\}\}").unwrap());
+    static MACRO: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\{\{\{results\((.*?)\)\}\}\}").unwrap());
+    if !["src_", "call_", "{{{results("].iter().any(|s| l.contains(s)) {
+        return None;
+    }
+    let spans_of = |l: &str| -> Vec<(usize, usize)> { SPAN.captures_iter(l).filter_map(|c| c.get(1)).map(|m| (m.start(), m.end())).collect() };
+    let spans = spans_of(l);
+    let (mut out, mut last) = (String::new(), 0);
+    for c in FORM.captures_iter(l) {
+        let m = c.get(0).unwrap();
+        let s = |k: usize| c.get(k).map_or("", |x| x.as_str());
+        if m.start() < last || l[..m.start()].chars().next_back().is_some_and(|p| p.is_ascii_alphanumeric() || p == '_' || p == '-') {
+            continue;
+        }
+        let (to, lang, head, code) = if c.get(1).is_none() {
+            (m.end(), String::new(), [s(3), s(4)].iter().filter(|h| !h.is_empty()).copied().collect::<Vec<_>>().join(" "), None)
+        } else {
+            let mut depth = 1;
+            let Some(k) = l[m.end()..].char_indices().find(|&(_, ch)| {
+                depth += match ch { '{' => 1, '}' => -1, _ => 0 };
+                depth == 0
+            }) else { continue };
+            let to = m.end() + k.0 + 1;
+            (to, s(1).to_lowercase(), s(2).to_string(), Some(&l[m.end()..to - 1]))
+        };
+        if spans.iter().any(|&(a, b)| m.start() < b && to > a) {
+            continue;
+        }
+        let res = AFTER.captures(&l[to..]);
+        let end = res.as_ref().map_or(to, |r| to + r[0].len());
+        let x = res.map(|r| r[1].replace("\\,", ","));
+        let code = code.map(|c| if c.contains('~') { format!("={c}=") } else { format!("~{c}~") });
+        let parts = match mode(&lang, &head).as_str() {
+            "code" => vec![code],
+            "both" => vec![code, x.clone()],
+            "none" => vec![],
+            _ if x.is_none() => continue, // never ran: left as written
+            _ => vec![x],
+        };
+        out.push_str(&l[last..m.start()]);
+        out.push_str(&parts.into_iter().flatten().filter(|p| !p.is_empty()).collect::<Vec<_>>().join(" "));
+        last = end;
+    }
+    out.push_str(&l[last..]);
+    let sp = spans_of(&out); // a lone macro inside a span stays
+    let m = |c: &regex::Captures| { let g = c.get(0).unwrap(); if sp.iter().any(|&(a, b)| a <= g.start() && g.end() <= b) { g.as_str().to_string() } else { c[1].replace("\\,", ",") } };
+    let out = MACRO.replace_all(&out, m).into_owned();
+    (out != l).then_some(out)
 }
 
 #[cfg(not(unix))]
@@ -441,6 +514,30 @@ mod exports_tests {
         let h = "#+HEADER: :exports code\n";
         assert_eq!(apply_exports(&format!("{p}{h}{}", BLOCK.replace("{}", ""))), format!("{p}{h}#+NAME: n\n#+begin_src sh\necho hi\n#+end_src\n\n\nafter\n"), "#+HEADER: beats the property");
         assert_eq!(apply_exports(&format!("{h}{}", BLOCK.replace("{}", " :exports both"))), format!("{h}{}", BLOCK.replace("{}", " :exports both")), "the begin line beats #+HEADER:");
+    }
+
+    #[test]
+    fn inline_forms() {
+        let r = " {{{results(=hi\\, you=)}}}";
+        let l = |h: &str| apply_exports(&format!("A src_sh{h}{{echo {{x}}}}{r} b.\n"));
+        assert_eq!(l(""), "A =hi, you= b.\n", "default: results");
+        assert_eq!(l("[:exports code]"), "A ~echo {x}~ b.\n");
+        assert_eq!(l("[:exports both]"), "A ~echo {x}~ =hi, you= b.\n");
+        assert_eq!(l("[:exports none]"), "A  b.\n");
+        let t = "#+PROPERTY: header-args:sh :exports code\n* H\n:PROPERTIES:\n:header-args: :exports both\n:END:\nx src_sh{a} y\n";
+        assert_eq!(apply_exports(t), t.replace("src_sh{a}", "~a~"), "a heading beats the file; no results yet");
+        let t = "#+PROPERTY: header-args :exports none\nx src_sh[:exports code]{a~b} y\n";
+        assert_eq!(apply_exports(t), t.replace("src_sh[:exports code]{a~b}", "=a~b="), "its own args win");
+        // Calls: no code; a file link result; never-run forms and prose stay; a lone macro is its value.
+        assert_eq!(apply_exports("It is call_sq[:x 1](n=3)[:exports both] {{{results(=9=)}}}.\n"), "It is =9=.\n");
+        assert_eq!(apply_exports("P src_py{f()} {{{results([[file:a.png]])}}}\n"), "P [[file:a.png]]\n");
+        let t = "Use call_api(x) or src_sh{date}, foo_call_x(1) {{{results(=1=)}}}.\n";
+        assert_eq!(apply_exports(t), "Use call_api(x) or src_sh{date}, foo_call_x(1) =1=.\n");
+        // Left alone: verbatim spans, keyword, comment and fixed-width lines, blocks, block results.
+        for t in ["see ~src_sh{a} {{{results(=1=)}}}~ x\n", "#+TITLE: src_sh{a} {{{results(=1=)}}}\n", "# src_sh{a} {{{results(=1=)}}}\n", ": src_sh{a} {{{results(=1=)}}}\n", "#+begin_example\nsrc_sh{a} {{{results(=1=)}}}\n#+end_example\n", "#+begin_src sh\nx\n#+end_src\n#+RESULTS:\n: src_sh{a} {{{results(=1=)}}}\n"] {
+            assert_eq!(apply_exports(t), t);
+        }
+        assert_eq!(apply_exports("#+begin_quote\nq src_sh{a} {{{results(=1=)}}}\n#+end_quote\n"), "#+begin_quote\nq =1=\n#+end_quote\n");
     }
 
     #[test]

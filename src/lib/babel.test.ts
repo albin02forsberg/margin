@@ -736,6 +736,8 @@ test("inlineResult writes {{{results(=out=)}}} after the form, replaces it on a 
   assert.equal(run(once, "a, b\nmore\n"), "A src_sh{echo hi} {{{results(=a\\, b=)}}} b");
   assert.equal(run(t, ""), "A src_sh{echo hi} {{{results()}}} b");
   assert.equal(run(t, "x}}}y"), "A src_sh{echo hi} {{{results(=x}} }y=)}}} b");
+  const c = inlineResult(once, { to: 17 }, "saved\n", "img/a.png");
+  assert.equal(once.slice(0, c.from) + c.insert + once.slice(c.to), "A src_sh{echo hi} {{{results([[file:img/a.png]])}}} b", ":results file links the file");
 });
 
 test("babelJob runs inline forms: src_ with its args over heading args, call_ with its args over the block's :var", () => {

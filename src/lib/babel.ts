@@ -331,11 +331,11 @@ export function inlineAt(text: string, pos: number): Inline | null {
 
 /** The edit that puts OUTPUT right after inline form F as ` {{{results(=OUT=)}}}` (org's inline result), replacing
  *  the one already there. Only its first line goes in; `,` is escaped (a macro argument separator) and `}}}` broken,
- *  so the macro reads back whole. No output gives `{{{results()}}}`. */
-export function inlineResult(text: string, f: { to: number }, output: string): { from: number; to: number; insert: string } {
-  const out = output.replace(/^\n+/, "").split("\n")[0].trim().replace(/,/g, "\\,").replace(/\}\}\}/g, "}} }");
+ *  so the macro reads back whole. No output gives `{{{results()}}}`. LINK (`:results file`): `{{{results([[file:LINK]])}}}`. */
+export function inlineResult(text: string, f: { to: number }, output: string, link = ""): { from: number; to: number; insert: string } {
+  const esc = (s: string) => s.replace(/,/g, "\\,").replace(/\}\}\}/g, "}} }"), out = esc(output.replace(/^\n+/, "").split("\n")[0].trim());
   const old = /^[ \t]*\{\{\{results\(.*?\)\}\}\}/.exec(text.slice(f.to).split("\n", 1)[0]);
-  return { from: f.to, to: f.to + (old?.[0].length ?? 0), insert: ` {{{results(${out ? `=${out}=` : ""})}}}` };
+  return { from: f.to, to: f.to + (old?.[0].length ?? 0), insert: ` {{{results(${link ? `[[file:${esc(link)}]]` : out ? `=${out}=` : ""})}}}` };
 }
 
 /** The header of the first table among VARS (undefined: none, or that table had none). */
