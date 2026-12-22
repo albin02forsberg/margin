@@ -202,15 +202,16 @@ export const resultsWrap = (args: Record<string, string>) => args.wrap ?? ((args
 /** `:results table` (any order with the other `:results` words): the output is written as an org table (`tableOutput`). */
 export const resultsTable = (args: Record<string, string>) => (args.results ?? "").toLowerCase().split(/\s+/).includes("table");
 
-/** `:results file` (not `output file`, whose stdout would go in the file): the code makes `:file` and the result links it. */
-export const resultsFile = (args: Record<string, string>) => { const w = (args.results ?? "").toLowerCase().split(/\s+/); return w.includes("file") && !w.includes("output"); };
+/** `:results file`: "file" (the code makes `:file`), "output" for `:results output file` (its stdout is written to `:file`),
+ *  else "". Either way the result links the file. */
+export const resultsFile = (args: Record<string, string>): "file" | "output" | "" => { const w = (args.results ?? "").toLowerCase().split(/\s+/); return !w.includes("file") ? "" : w.includes("output") ? "output" : "file"; };
 
-/** The file a `:results file` block (ARGS) makes: `:output-dir` + `:file`, relative to the note's folder with `/`
+/** The file a `:results file` / `output file` block (ARGS) makes: `:output-dir` + `:file`, relative to the note's folder with `/`
  *  separators, else null (no `:results file`). No `:file`, an absolute path or `..` is an error. */
 export function fileTarget(args: Record<string, string>): string | null | { error: string } {
   if (!resultsFile(args)) return null;
   const f = args.file?.trim(), d = args["output-dir"]?.trim();
-  if (!f) return { error: ":results file needs :file name.png, the file the code makes." };
+  if (!f) return { error: `:results ${resultsFile(args) === "output" ? "output file needs :file name.txt, the file its output goes to" : "file needs :file name.png, the file the code makes"}.` };
   const p = (d ? d + "/" + f : f).replace(/\\/g, "/").replace(/\/{2,}/g, "/");
   if (/^(\/|~|[A-Za-z]:)/.test(p) || p.split("/").includes("..")) return { error: `:file ${p}: the path must be relative to the note's folder, without ..` };
   return p.replace(/^(\.\/)+/, "");

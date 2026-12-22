@@ -14,7 +14,7 @@
   import type { ChangeSet, ChangeSpec, EditorState } from "@codemirror/state";
   import * as ed from "$lib/editor";
   import { linkFor, asUrl, asWebUrl } from "$lib/weblink";
-  import { babelJob, resultsAt, cacheKey, resultsChange, inlineResult, resultsMode, resultsDrawer, resultsWrap, evalMode, resultsTable, tableOutput, resultsStatus, blockArgs, jobArgs, wrapCode, varsFor, valueCode, tangleFiles, runOrder, fileTarget, withFile } from "$lib/babel";
+  import { babelJob, resultsAt, cacheKey, resultsChange, inlineResult, resultsMode, resultsDrawer, resultsWrap, evalMode, resultsTable, tableOutput, resultsStatus, blockArgs, jobArgs, wrapCode, varsFor, valueCode, tangleFiles, runOrder, fileTarget, resultsFile, withFile } from "$lib/babel";
   import { svgs } from "$lib/diagram";
   import { accepted, changeLabel, hitKey, type Hit as ReplaceHit } from "$lib/replace";
   import { affectsBibKeywords, bibKeywords, citeText, type BibEntry } from "$lib/cite";
@@ -1719,6 +1719,10 @@
       if (mode === "silent" || mode === "none") {
         flash(pre + resultsStatus(mode, r.exit, r.output));
         return r.exit === 0 ? "ran" : "failed";
+      }
+      if (r.exit === 0 && typeof ft === "string" && resultsFile(args) === "output") { // :results output file: stdout goes into :file, the result links it
+        const e = await call("babel_write_file", { note: path, rel: ft, content: r.output }).then(() => "", (e) => String(e));
+        if (e) return fail(e);
       }
       const t = table && r.exit === 0 && !fp ? tableOutput(r.output, now.header) : null; // anything else stays `: ` lines
       const link = r.exit === 0 && typeof ft === "string" ? ft : ""; // a failed run writes its output instead
