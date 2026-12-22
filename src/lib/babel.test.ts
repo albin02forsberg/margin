@@ -552,6 +552,17 @@ test("babelJob hands a :var table to the block without its header, per the block
   assert.deepEqual(job(" :colnames no").vars, [["x", "| n |\n| 1 |", "ref"]]);
 });
 
+test("tableOutput: plain text splits on tabs, else whitespace; JSON non-arrays too", () => {
+  assert.equal(tableOutput("a b\tc\n1\t2\n"), "| a b | c |\n| 1   | 2 |");
+  assert.equal(tableOutput("a 1\n\nbb   22\n"), "| a  |  1 |\n| bb | 22 |");
+  assert.equal(tableOutput("x\ny\n"), "| x |\n| y |");
+  assert.equal(tableOutput("a b c\nd e\n"), "| a | b | c |\n| d | e |   |");
+  assert.equal(tableOutput("1,2\n", "| n |"), "| n   |\n|-----|\n| 1,2 |");
+  assert.equal(tableOutput("42"), "| 42 |");
+  assert.equal(tableOutput("\n"), null);
+  assert.equal(tableOutput("[1,2]"), "| 1 | 2 |");
+});
+
 test("tableOutput: | lines, JSON rows, header re-added, ragged rows, cells with |, fallbacks", () => {
   assert.equal(tableOutput("|a|1|\n|bb|22|\n"), "| a  |  1 |\n| bb | 22 |");
   assert.equal(tableOutput('[["a", 1], ["b", null]]\n', "| n | v |"), "| n | v |\n|---+---|\n| a | 1 |\n| b |   |");
@@ -560,7 +571,9 @@ test("tableOutput: | lines, JSON rows, header re-added, ragged rows, cells with 
   assert.equal(tableOutput("[]"), "");
   assert.equal(tableOutput("[]", "| h |"), "| h |\n|---|");
   assert.equal(tableOutput("[1]", "| a | b |"), "| a | b |\n|---+---|\n| 1 |   |", "as wide as the header");
-  for (const o of ["hello", '{"a": 1}', "42", "", "| a |\nb"]) assert.equal(tableOutput(o), null, o);
+  for (const o of ["", "\n\n"]) assert.equal(tableOutput(o), null, JSON.stringify(o));
+  assert.equal(tableOutput("hello"), "| hello |");
+  assert.equal(tableOutput('{"a": 1}'), '| {"a": | 1} |', "an object is just text");
   assert.equal(resultsTable({ results: "value table append" }), true);
   assert.equal(resultsTable({ results: "append" }), false);
   assert.equal(resultsMode({ results: "table append" }), "append", ":results table append still appends");

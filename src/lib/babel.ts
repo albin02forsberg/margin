@@ -207,15 +207,22 @@ export const withFile = (vars: Var[], abs: string): Var[] => (vars.some(([k]) =>
 /** OUTPUT as an aligned org table for table mode, else null (written as `: ` lines): `|` lines as they are, or a JSON
  *  array (python's / node's value under table mode, see `valueCode`) as rows, a flat array as one row; ragged rows are
  *  padded, `null` is an empty cell, `|` in a cell becomes `\vert`. HEADER (split off a table `:var` by `tableInput`)
- *  goes on top with a rule under it. An empty array is an empty table. */
+ *  goes on top with a rule under it. Other text splits per line into cells on tabs (if any line has one) else whitespace,
+ *  never commas; blank lines are dropped. An empty array is an empty table. */
 export function tableOutput(output: string, header?: string): string | null {
   const ls = output.replace(/\n+$/, "").split("\n"), top = header ? [header, "|-"] : [];
   if (ls[0] && ls.every((l) => /^\s*\|/.test(l))) return align([...top, ...ls.map((l) => l.trim())]).join("\n");
   let v: unknown;
-  try { v = JSON.parse(output); } catch { return null; }
+  try { v = JSON.parse(output); } catch { v = null; }
+  const cell = (c: unknown) => (c == null ? "" : typeof c === "string" ? c : JSON.stringify(c)).replace(/\s*\n\s*/g, " ").replace(/\|/g, "\\vert");
+  if (!Array.isArray(v)) { // plain text: tab-separated if any line has a tab, else whitespace runs; blank lines dropped
+    const lines = ls.filter((l) => l.trim());
+    if (!lines.length) return null;
+    const tab = lines.some((l) => l.includes("\t"));
+    v = lines.map((l) => (tab ? l.split("\t") : l.trim().split(/\s+/)).map((c) => c.trim()));
+  }
   if (!Array.isArray(v)) return null;
   if (!v.length) return header ? align(top).join("\n") : "";
-  const cell = (c: unknown) => (c == null ? "" : typeof c === "string" ? c : JSON.stringify(c)).replace(/\s*\n\s*/g, " ").replace(/\|/g, "\\vert");
   const rows: unknown[][] = v.every(Array.isArray) ? v : [v], n = Math.max(...rows.map((r) => r.length), header ? cells(header)!.length : 0);
   return align([...top, ...rows.map((r) => "| " + Array.from({ length: n }, (_, i) => cell(r[i])).join(" | ") + " |")]).join("\n");
 }
