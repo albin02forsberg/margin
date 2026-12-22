@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { srcAt, srcBlocks, resultsChange, diagramKey, headerArgs, tangleFiles, parseVars, named, callAt, babelJob, tableInput, shellVars, varsFor, valueCode, blockArgs, fileArgs, expandNoweb, resultsMode, evalMode, wrapCode, resultsStatus, resultsAt, cacheKey, tableOutput, resultsTable, runOrder, fileTarget, resultsFile, withFile, type Tangled } from "./babel.ts";
+import { srcAt, srcBlocks, resultsChange, diagramKey, headerArgs, tangleFiles, parseVars, named, callAt, babelJob, tableInput, shellVars, varsFor, valueCode, blockArgs, fileArgs, expandNoweb, resultsMode, evalMode, wrapCode, resultsStatus, resultsAt, cacheKey, tableOutput, resultsTable, runOrder, fileTarget, resultsFile, withFile, inlineForms, inlineAt, inlineResult, jobArgs, type Tangled, type Job } from "./babel.ts";
 import { execFileSync } from "node:child_process";
 
 test("headerArgs reads :key value pairs, quoted values and bare keys", () => {
@@ -694,4 +694,60 @@ test("runOrder includes #+CALL: lines outside blocks, in document order", () => 
   const first = (p: number) => t.slice(p).split("\n")[0];
   assert.deepEqual(runOrder(t).map(first), ["#+begin_src sh :var x=1", "#+CALL: f(x=2)", "#+begin_src org", "  #+call: f(x=4)"]);
   assert.ok(runOrder(t).every((p) => srcAt(t, p) || callAt(t, p)));
+});
+
+test("inlineForms finds src_LANG[hdr]{code} with balanced braces and call_NAME[hdr](args)[hdr], not mid-word", () => {
+  const l = "Sum: src_sh[:results silent]{f() { echo {a}; }; f} and call_sq[:var y=2](x=3)[:results replace] end";
+  const [s, c] = inlineForms(l);
+  assert.deepEqual(s, { from: 5, to: 50, head: ":results silent", lang: "sh", code: "f() { echo {a}; }; f" });
+  assert.deepEqual(c, { from: 55, to: l.indexOf(" end"), head: ":var y=2 :results replace", name: "sq", args: [["x", "3"]] });
+  assert.deepEqual(inlineForms("src_sh{echo hi"), [], "unbalanced");
+  assert.deepEqual(inlineForms("foo_call_x(1) a-src_sh{x} call_x without parens"), []);
+  assert.equal((inlineForms("(src_sh{x})")[0] as { code: string }).code, "x");
+});
+
+test("inlineAt: only with the cursor inside the form, outside blocks, keyword lines and code spans", () => {
+  const t = "Line src_sh{echo hi} and src_sh{echo 2} text\n";
+  assert.equal(inlineAt(t, 5)?.from, 5);
+  assert.equal(inlineAt(t, 12)?.to, 20);
+  assert.equal(inlineAt(t, 20), null, "just after the closing }");
+  assert.equal(inlineAt(t, 2), null, "plain text on the same line");
+  assert.equal((inlineAt(t, 30) as { code: string }).code, "echo 2", "the form around the cursor");
+  assert.equal(inlineAt("x call_sq(x=1) y", 8)?.to, 14);
+  assert.equal(inlineAt("x call_sq(x=1) y", 14), null, "just after the closing )");
+  assert.equal(inlineAt("#+begin_example\nsrc_sh{x}\n#+end_example\n", 18), null);
+  assert.equal(inlineAt("#+begin_example\nsrc_sh{x}\n", 18)?.from, 16, "an unclosed block is text");
+  assert.equal(inlineAt("# src_sh{x}", 4), null);
+  assert.equal(inlineAt("see ~src_sh{x}~ and =call_a()= ok", 6), null);
+  assert.equal(inlineAt("see =call_a()= ok", 7), null);
+});
+
+test("inlineResult writes {{{results(=out=)}}} after the form, replaces it on a re-run, first line only", () => {
+  const t = "A src_sh{echo hi} b";
+  const run = (x: string, out: string) => { const c = inlineResult(x, { to: 17 }, out); return x.slice(0, c.from) + c.insert + x.slice(c.to); };
+  const once = run(t, "hi\n");
+  assert.equal(once, "A src_sh{echo hi} {{{results(=hi=)}}} b");
+  assert.equal(run(once, "hi\n"), once, "idempotent");
+  assert.equal(run(once, "a, b\nmore\n"), "A src_sh{echo hi} {{{results(=a\\, b=)}}} b");
+  assert.equal(run(t, ""), "A src_sh{echo hi} {{{results()}}} b");
+  assert.equal(run(t, "x}}}y"), "A src_sh{echo hi} {{{results(=x}} }y=)}}} b");
+});
+
+test("babelJob runs inline forms: src_ with its args over heading args, call_ with its args over the block's :var", () => {
+  const t = "* H\n:PROPERTIES:\n:header-args:sh: :dir /tmp\n:END:\nRun src_sh[:var x=1 :results silent]{echo $x} now.\n\n#+NAME: sq\n#+begin_src sh :var n=2\necho $((n*n))\n#+end_src\n\nIt is call_sq(n=3)[:results replace].\n";
+  const j = babelJob(t, t.indexOf("echo $x")) as Job;
+  assert.equal(j.src.inline, true);
+  assert.equal(j.code, "echo $x");
+  assert.deepEqual(j.vars, [["x", "1", "num"]]);
+  assert.deepEqual(j.inline, { from: t.indexOf("src_sh"), to: t.indexOf(" now."), head: ":var x=1 :results silent" });
+  const a = jobArgs(t, j);
+  assert.equal(a.dir, "/tmp");
+  assert.equal(a.results, "silent");
+  const c = babelJob(t, t.indexOf("call_sq") + 2) as Job;
+  assert.equal(c.src.code, "echo $((n*n))");
+  assert.deepEqual(c.vars, [["n", "3", "num"]]);
+  assert.equal(c.inline!.to, t.indexOf(".\n", t.indexOf("call_sq")));
+  assert.equal(jobArgs(t, c).results, "replace");
+  assert.equal(babelJob(t, t.indexOf("Run")), null, "plain text: Ctrl+Enter keeps its default");
+  assert.deepEqual(babelJob("call_nope()", 1), { error: "No code block named “nope” in this note." });
 });

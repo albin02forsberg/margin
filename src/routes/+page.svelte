@@ -14,7 +14,7 @@
   import type { ChangeSet, ChangeSpec, EditorState } from "@codemirror/state";
   import * as ed from "$lib/editor";
   import { linkFor, asUrl, asWebUrl } from "$lib/weblink";
-  import { babelJob, resultsAt, cacheKey, resultsChange, resultsMode, evalMode, resultsTable, tableOutput, resultsStatus, blockArgs, wrapCode, varsFor, valueCode, tangleFiles, runOrder, fileTarget, withFile } from "$lib/babel";
+  import { babelJob, resultsAt, cacheKey, resultsChange, inlineResult, resultsMode, evalMode, resultsTable, tableOutput, resultsStatus, blockArgs, jobArgs, wrapCode, varsFor, valueCode, tangleFiles, runOrder, fileTarget, withFile } from "$lib/babel";
   import { svgs } from "$lib/diagram";
   import { accepted, changeLabel, hitKey, type Hit as ReplaceHit } from "$lib/replace";
   import { affectsBibKeywords, bibKeywords, citeText, type BibEntry } from "$lib/cite";
@@ -1661,7 +1661,7 @@
 
   /** Code (note path, language, exact text) the user agreed to run this session; changed code asks again. */
   const babelOk = new Set<string>();
-  /** Ctrl+Enter / Space i r in a #+begin_src block or on a #+CALL: line: run it (`runAt` the cursor). Elsewhere:
+  /** Ctrl+Enter / Space i r in a #+begin_src block, on a #+CALL: line or in an inline src_ / call_ form: run it (`runAt` the cursor). Elsewhere:
    *  false, so Ctrl+Enter keeps its default. */
   function runBlock() {
     const pos = () => view.state.selection.main.head;
@@ -1684,7 +1684,7 @@
       dep = "need" in job;
       if (batch && !dep && run.name && batch.done.has(run.name)) return "skipped"; // already ran as a :var dependency
       const lang = src.lang.toLowerCase(), what = `${dep ? `“${run.name}” (a :var needs its results first)` : `this ${src.lang} block`}`;
-      const args = blockArgs(view.state.doc.toString(), src), ev = evalMode(args);
+      const args = jobArgs(view.state.doc.toString(), run), ev = evalMode(args);
       if (ev === "no") return batch && !dep ? "skipped" : fail(`${dep ? `“${run.name}”` : "This block"} has :eval no, so it doesn't run.`);
       if (lang === "mermaid") return fail("Mermaid blocks don't run: the diagram shows under the block.");
       if (!((cfg.config.babel_languages ?? []) as string[]).some((l) => l.trim().toLowerCase() === lang))
@@ -1697,8 +1697,8 @@
       if (typeof fp === "string") return fail(fp);
       const vs = fp ? withFile(run.vars, fp.path) : run.vars;
       const body = wrapCode(run.code, args), key = `${path}\n${lang}\n${dir}\n${body}`, code = valueCode(src.lang, body, args.results, varsFor(src.lang, vs), table); // :noweb expanded, so an edited <<ref>> asks again
-      // :cache yes (not on a #+CALL: line, nor :results silent / none, which keep no results): unchanged → no run.
-      const cache = args.cache?.trim().toLowerCase() === "yes" && run.at === src && (dep || !["silent", "none"].includes(resultsMode(args)));
+      // :cache yes (not on a #+CALL: line or inline, nor :results silent / none, which keep no results): unchanged → no run.
+      const cache = args.cache?.trim().toLowerCase() === "yes" && run.at === src && !run.inline && (dep || !["silent", "none"].includes(resultsMode(args)));
       const old = cache ? resultsAt(view.state.doc.toString(), src.end)?.hash : undefined, hash = cache ? await cacheKey(run.code, run.vars, args) : "";
       if (cache && !dep && old === hash) { flash(pre + "Cached (unchanged)."); return "cached"; }
       if (ev === "query" || !babelOk.has(key)) { // :eval query always asks, and is never remembered
@@ -1715,17 +1715,18 @@
         return fail("The block changed while it ran; result not written.");
       if (run.name) batch?.done.add(run.name);
       // :results silent / none leave the note alone (a dependency always writes, or :var could never read it).
-      const mode = dep ? "replace" : resultsMode(blockArgs(view.state.doc.toString(), now.src));
+      const mode = dep ? "replace" : resultsMode(jobArgs(view.state.doc.toString(), now));
       if (mode === "silent" || mode === "none") {
         flash(pre + resultsStatus(mode, r.exit, r.output));
         return r.exit === 0 ? "ran" : "failed";
       }
       const t = table && r.exit === 0 && !fp ? tableOutput(r.output, now.header) : null; // anything else stays `: ` lines
       const link = r.exit === 0 && typeof ft === "string" ? ft : ""; // a failed run writes its output instead
-      view.dispatch({ changes: resultsChange(view.state.doc.toString(), now.at, t ?? r.output, now.name, mode === "append", blockArgs(view.state.doc.toString(), now.src).wrap, r.exit === 0 ? hash : "", t != null, link) });
+      // Inline: one line after the form (no :wrap, table or append), else #+RESULTS: under the block / #+CALL: line.
+      view.dispatch({ changes: now.inline ? inlineResult(view.state.doc.toString(), now.inline, r.output) : resultsChange(view.state.doc.toString(), now.at, t ?? r.output, now.name, mode === "append", blockArgs(view.state.doc.toString(), now.src).wrap, r.exit === 0 ? hash : "", t != null, link) });
       if (r.exit !== 0) return fail(`⚠ ${dep ? `“${run.name}”` : "The block"} ${r.exit == null ? "was stopped" : `exited with ${r.exit}`}.`);
       const made = !link || (await call<{ exists: boolean }>("babel_file", { note: path, rel: link }).then((f) => f.exists, () => false));
-      flash(pre + (made ? "Ran the block." : `⚠ Ran the block, but it didn't make ${link}.`));
+      flash(pre + (made ? (now.inline && /\n\s*\S/.test(r.output.trim()) ? "Ran it; only the first output line fits inline." : "Ran the block.") : `⚠ Ran the block, but it didn't make ${link}.`));
     }
     return "ran";
   }
