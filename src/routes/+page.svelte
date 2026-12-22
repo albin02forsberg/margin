@@ -1190,7 +1190,7 @@
     return pick({
       prompt,
       items: [
-        { label: "Today", value: "today" }, { label: "Tomorrow", value: "tomorrow" }, { label: "Next Monday", value: "mon" },
+        { label: "Today", value: "today" }, { label: "Tomorrow", value: "tomorrow" }, { label: "Next week", value: "next week" },
         { label: "In a week", value: "+1w" },
         ...(repeat ? [{ label: "Every day", value: "today +1d", detail: "repeats" }, { label: "Every week", value: "today +1w", detail: "repeats" }, { label: "Stop repeating", value: "norepeat", detail: "keeps the date" }] : []),
         ...(noDate ? [{ label: "No date", value: "rm", detail: "remove" }] : []),
@@ -1878,7 +1878,7 @@
     const t = new Date(), today = `${t.getFullYear()}-${pad(t.getMonth() + 1)}-${pad(t.getDate())}`;
     const tasks = shutdownTasks(await call<AgendaItem[]>("agenda", { start: today, days: 1 }), kw().todo);
     if (!tasks.length) return flash("Nothing left for today.");
-    const label = { done: "Done", tomorrow: "Tomorrow", week: "Next week (Monday)", date: "Pick a date…", skip: "Leave it" };
+    const label = { done: "Done", tomorrow: "Tomorrow", week: "Next week", date: "Pick a date…", skip: "Leave it" };
     const keyOf = Object.fromEntries(Object.entries(shutdownKeys).map(([k, a]) => [a, k]));
     const items = (Object.keys(label) as ShutdownAction[]).map((a) => ({ label: `${keyOf[a]}  ${label[a]}`, value: a }));
     let done = 0, moved = 0, parked = 0, dropped = 0, stopped = false;
@@ -1898,7 +1898,7 @@
         if (delta) for (const o of tasks.slice(i + 1)) if (o.path === it.path && o.line > it.line) o.line += delta;
         continue;
       }
-      const input = a === "tomorrow" ? "tomorrow" : a === "week" ? "mon" : a === "date" ? await datePick(`Move “${it.title}” to`, false, it.plan, false) : null;
+      const input = a === "tomorrow" ? "tomorrow" : a === "week" ? "next week" : a === "date" ? await datePick(`Move “${it.title}” to`, false, it.plan, false) : null;
       if (a !== "done" && input == null) continue;
       const loc = { path: it.path, line: it.line }, before = (await textOf(it.path)).split("\n").length;
       try {
