@@ -1231,8 +1231,9 @@ pub fn transclude(files: &[Arc<OrgFile>], from: &Path, link: &str, props: &str, 
 }
 
 /// TEXT (the buffer of note FROM) with each `#+TRANSCLUDE:` line replaced by what it shows, for export (#796); a failed one
-/// becomes `[transclusion: why]`. No TRANSCLUDE_MAX cut (a printed export shows everything). Lines inside `#+begin_…` blocks and all other lines stay as they are.
-pub fn expand_transclusions(files: &[Arc<OrgFile>], from: &Path, text: &str, allow: &dyn Fn(&Path) -> Result<(), String>) -> String {
+/// becomes `[transclusion: why]`. No TRANSCLUDE_MAX cut (a printed export shows everything). `#+INCLUDE:` lines become the
+/// file read under ROOTS (#1618; `[include failed: why]`, never recursive). Lines inside `#+begin_…` blocks and all other lines stay as they are.
+pub fn expand_transclusions(files: &[Arc<OrgFile>], roots: &IncludeRoots, from: &Path, text: &str, allow: &dyn Fn(&Path) -> Result<(), String>) -> String {
     let mut inside = false;
     let mut out: Vec<String> = vec![];
     for l in text.lines() {
@@ -1245,11 +1246,113 @@ pub fn expand_transclusions(files: &[Arc<OrgFile>], from: &Path, text: &str, all
                 Ok(t) => out.extend(t.text.lines().map(String::from)),
                 Err(e) => out.push(format!("[transclusion: {e}]")),
             },
-            None => out.push(l.into()),
+            None => match INCLUDE.captures(l).filter(|_| !inside) {
+                Some(c) => match include(roots, from, inc_file(&c), &c[3]) {
+                    Ok((_, body)) => out.extend(include_block(&body, &c[3]).lines().map(String::from)),
+                    Err(e) => out.push(format!("[include failed: {e}]")),
+                },
+                None => out.push(l.into()),
+            },
         }
     }
     let nl = if text.ends_with('\n') { "\n" } else { "" };
     out.join("\n") + nl
+}
+
+/// `#+INCLUDE: "file" [src LANG | example | quote | …] [:lines "A-B"] [:minlevel N]` (org's include keyword, #1618);
+/// the path may also be bare. Captures the quoted path, the bare one and the rest of the line.
+static INCLUDE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?i)^\s*#\+include:\s*(?:"([^"\n]+)"|([^\s"]+))([^\n]*)"#).unwrap());
+static INCLUDE_LINES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?i):lines\s+"?(\d*)-(\d*)"?"#).unwrap());
+static MINLEVEL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i):minlevel\s+(\d+)").unwrap());
+/// The biggest file an include reads.
+const INCLUDE_BYTES: u64 = 1 << 20;
+
+fn inc_file<'a>(c: &'a regex::Captures) -> &'a str {
+    c.get(1).or(c.get(2)).map_or("", |m| m.as_str())
+}
+
+/// Where includes may read: NOTES (the notes root), minus DENY (the data and config dirs, should they sit inside it).
+pub struct IncludeRoots<'a> {
+    pub notes: &'a Path,
+    pub deny: &'a [PathBuf],
+}
+
+/// The real path of FILE as `#+INCLUDE:`d from note FROM: no `..`, relative to FROM's folder (`~` expanded), under the
+/// notes root both as written and once symlinks are resolved, outside the data/config dirs.
+fn include_path(roots: &IncludeRoots, from: &Path, file: &str) -> Result<PathBuf, String> {
+    let rel = crate::config::expand(file.trim());
+    if rel.components().any(|c| c == Component::ParentDir) {
+        return Err(format!("{file}: \"..\" isn't allowed"));
+    }
+    let p: PathBuf = from.parent().unwrap_or(Path::new("")).join(&rel).components().filter(|c| *c != Component::CurDir).collect();
+    let outside = || format!("{} isn't in the notes folder", p.display());
+    // Only a data/config dir inside the notes folder needs denying (one that holds the notes folder would deny all).
+    let deny: Vec<&PathBuf> = roots.deny.iter().filter(|d| d.starts_with(roots.notes) && *d != roots.notes).collect();
+    if crate::in_notes(roots.notes, &p).is_err() || deny.iter().any(|d| p.starts_with(d)) {
+        return Err(outside());
+    }
+    let real = p.canonicalize().map_err(|_| format!("{} not found", p.display()))?;
+    let canon = |r: &Path| r.canonicalize().unwrap_or_else(|_| r.to_path_buf());
+    if !real.starts_with(canon(roots.notes)) || deny.iter().any(|d| real.starts_with(canon(d))) {
+        return Err(outside());
+    }
+    Ok(real)
+}
+
+/// FILE's text as `#+INCLUDE: "FILE" PROPS` in note FROM shows it, before any block wrapping: `:lines "A-B"` (org's:
+/// 1-based, B excluded; `A-`, `-B`) and, for a plain include, `:minlevel N` (headings shifted so the top one is at N).
+/// Err says why not (outside the notes, missing, over 1 MiB, not text). Returns the file's real path too.
+pub fn include(roots: &IncludeRoots, from: &Path, file: &str, props: &str) -> Result<(PathBuf, String), String> {
+    let p = include_path(roots, from, file)?;
+    if std::fs::metadata(&p).map_err(|e| e.to_string())?.len() > INCLUDE_BYTES {
+        return Err(format!("{file} is over 1 MiB"));
+    }
+    let text = std::fs::read(&p).map_err(|e| e.to_string())?;
+    let text = String::from_utf8(text).ok().filter(|t| !t.contains('\0')).ok_or_else(|| format!("{file} isn't a text file"))?;
+    let mut lines: Vec<String> = text.lines().map(String::from).collect();
+    if let Some(c) = INCLUDE_LINES.captures(props) {
+        let num = |i: usize| c[i].parse::<usize>().ok();
+        lines.truncate(num(2).map_or(usize::MAX, |b| b.saturating_sub(1)));
+        lines.drain(..(num(1).unwrap_or(1).max(1) - 1).min(lines.len()));
+    }
+    let stars = |l: &str| Some(l.len() - l.trim_start_matches('*').len()).filter(|&n| n > 0 && l[n..].starts_with(' '));
+    if let (Some(c), None) = (MINLEVEL.captures(props), include_kind(props)) {
+        let want: usize = c[1].parse().unwrap_or(1);
+        if let Some(top) = lines.iter().filter_map(|l| stars(l)).min() {
+            for l in lines.iter_mut() {
+                if let Some(n) = stars(l) {
+                    *l = format!("{}{}", "*".repeat((n + want).saturating_sub(top).max(1)), &l[n..]);
+                }
+            }
+        }
+    }
+    Ok((p, lines.join("\n")))
+}
+
+/// PROPS' block word and its language (`src python` → ("src", "python")); None for a plain include.
+fn include_kind(props: &str) -> Option<(String, String)> {
+    let mut w = props.split_whitespace().take_while(|w| !w.starts_with(':'));
+    let kind = w.next()?.to_lowercase();
+    let lang = if kind == "src" || kind == "export" { w.next().unwrap_or("").to_string() } else { String::new() };
+    Some((kind, lang))
+}
+
+/// BODY as org text for PROPS: wrapped in `#+begin_KIND LANG` … `#+end_KIND` (a line that would end the block early gets
+/// org's `,` escape), or as it is for a plain include.
+fn include_block(body: &str, props: &str) -> String {
+    let Some((kind, lang)) = include_kind(props) else { return body.into() };
+    let end = format!("#+end_{kind}");
+    let esc: Vec<String> = body.lines().map(|l| if l.trim().to_lowercase().starts_with(&end) { format!(",{l}") } else { l.into() }).collect();
+    let head = format!("#+begin_{kind} {lang}");
+    format!("{}\n{}{}#+end_{kind}", head.trim_end(), esc.join("\n"), if esc.is_empty() { "" } else { "\n" })
+}
+
+/// What `#+INCLUDE: "FILE" PROPS` in note FROM shows in the editor (#1618): the file's text (no block lines), cut at
+/// TRANSCLUDE_MAX lines; `line` is 0.
+pub fn include_text(roots: &IncludeRoots, from: &Path, file: &str, props: &str) -> Result<Transclusion, String> {
+    let (path, text) = include(roots, from, file, props)?;
+    let text = if text.lines().count() > TRANSCLUDE_MAX { text.lines().take(TRANSCLUDE_MAX).chain(["…"]).collect::<Vec<_>>().join("\n") } else { text };
+    Ok(Transclusion { path, line: 0, text })
 }
 
 #[cfg(test)]
@@ -1835,7 +1938,7 @@ mod tests {
     fn expand_transclusions_for_export() {
         let fs = files(&[("/n/b.org", "* B\nb text\nmore\n")]);
         let allow = |_: &Path| Ok(());
-        let x = |t: &str| expand_transclusions(&fs, Path::new("/n/a.org"), t, &allow);
+        let x = |t: &str| expand_transclusions(&fs, &IncludeRoots { notes: Path::new("/n"), deny: &[] }, Path::new("/n/a.org"), t, &allow);
         assert_eq!(x("intro\n#+TRANSCLUDE: [[file:b.org::*B]]\nend\n"), "intro\nb text\nmore\nend\n");
         assert_eq!(x("#+TRANSCLUDE: [[file:b.org::*B]] :lines 2-"), "more");
         assert_eq!(x("#+transclude: [[file:b.org::*Gone]]"), "[transclusion: no heading \"Gone\"]");
@@ -1844,11 +1947,67 @@ mod tests {
     }
 
     #[test]
+    fn include_reads_files_under_the_notes_root_only() {
+        let root = std::env::temp_dir().join(format!("margin-include-{}", gen_id()));
+        let (notes, cfg, data) = (root.join("notes"), root.join("cfg"), root.join("notes/timeclock"));
+        for d in [&notes.join("proj"), &cfg, &data] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::fs::write(notes.join("proj/run.py"), "import os\r\nprint(1)\n#+END_SRC\nlast\n").unwrap();
+        std::fs::write(notes.join("part.org"), "** Deep\ntext\n*** Deeper\n#+INCLUDE: \"proj/run.py\"\n").unwrap();
+        std::fs::write(cfg.join("config.toml"), "api_key = \"secret\"\n").unwrap();
+        std::fs::write(data.join("work.log"), "secret\n").unwrap();
+        std::fs::write(notes.join("big.txt"), "x".repeat(1 << 20 | 1)).unwrap();
+        std::fs::write(notes.join("bin.dat"), [0u8, 159, 146, 150]).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(cfg.join("config.toml"), notes.join("link.toml")).unwrap();
+        let deny = [data.clone(), cfg.clone()];
+        let roots = IncludeRoots { notes: &notes, deny: &deny };
+        let from = notes.join("note.org");
+        let inc = |f: &str, props: &str| include(&roots, &from, f, props).map(|r| r.1);
+        // Relative to the note's folder, CRLF normalized; `:lines` is org's (end excluded, open ends).
+        assert_eq!(inc("proj/run.py", "").unwrap(), "import os\nprint(1)\n#+END_SRC\nlast");
+        assert_eq!(inc("./proj/run.py", ":lines \"2-3\"").unwrap(), "print(1)");
+        assert_eq!(inc("proj/run.py", ":lines \"3-\"").unwrap(), "#+END_SRC\nlast");
+        assert_eq!(inc("proj/run.py", ":lines \"-2\"").unwrap(), "import os");
+        assert_eq!(include(&roots, &notes.join("proj/x.org"), "run.py", "").unwrap().0, notes.join("proj/run.py").canonicalize().unwrap());
+        // :minlevel shifts a plain include's headings; a block include keeps them.
+        assert_eq!(inc("part.org", ":minlevel 1").unwrap(), "* Deep\ntext\n** Deeper\n#+INCLUDE: \"proj/run.py\"");
+        assert_eq!(inc("part.org", "example :minlevel 1").unwrap().lines().next(), Some("** Deep"));
+        // Never outside the notes root: `..`, absolute paths to config.toml or the data dir, a symlink out.
+        let bad = |f: &str| inc(f, "").unwrap_err();
+        assert!(bad("../cfg/config.toml").contains("\"..\" isn't allowed"));
+        assert!(bad("proj/../../cfg/config.toml").contains("\"..\""));
+        assert!(bad(cfg.join("config.toml").to_str().unwrap()).contains("isn't in the notes folder"));
+        assert!(bad(data.join("work.log").to_str().unwrap()).contains("isn't in the notes folder"));
+        assert!(bad("timeclock/work.log").contains("isn't in the notes folder"));
+        #[cfg(unix)]
+        assert!(bad("link.toml").contains("isn't in the notes folder"));
+        assert!(bad("gone.py").contains("not found"));
+        assert!(bad("big.txt").contains("over 1 MiB"));
+        assert!(bad("bin.dat").contains("isn't a text file"));
+        // Export: block wrapping (an early `#+end_src` escaped), errors as a line, literal inside blocks and in included text.
+        let x = |t: &str| expand_transclusions(&[], &roots, &from, t, &|_| Ok(()));
+        assert_eq!(x("a\n#+INCLUDE: \"proj/run.py\" src python :lines \"2-4\"\nb\n"), "a\n#+begin_src python\nprint(1)\n,#+END_SRC\n#+end_src\nb\n");
+        assert_eq!(x("#+include: proj/run.py quote :lines \"4-\""), "#+begin_quote\nlast\n#+end_quote");
+        assert_eq!(x("#+INCLUDE: \"part.org\" :minlevel 2"), "** Deep\ntext\n*** Deeper\n#+INCLUDE: \"proj/run.py\"");
+        assert!(x(&format!("#+INCLUDE: \"{}\" example", cfg.join("config.toml").display())).starts_with("[include failed: "));
+        assert!(!x("#+INCLUDE: \"../cfg/config.toml\"").contains("secret"));
+        #[cfg(unix)]
+        assert!(!x("#+INCLUDE: \"link.toml\" src toml").contains("secret"));
+        assert_eq!(x("#+begin_src org\n#+INCLUDE: \"proj/run.py\"\n#+end_src"), "#+begin_src org\n#+INCLUDE: \"proj/run.py\"\n#+end_src");
+        // The editor's view: no block lines.
+        let t = include_text(&roots, &from, "proj/run.py", "src python :lines \"1-2\"").unwrap();
+        assert_eq!((t.line, t.text.as_str()), (0, "import os"));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
     fn export_transclusion_is_not_cut_at_max() {
         let big = format!("* Big\n{}", (1..=250).map(|i| format!("l{i}\n")).collect::<String>());
         let fs = files(&[("/n/b.org", big.as_str())]);
         let allow = |_: &Path| Ok(());
-        let out = expand_transclusions(&fs, Path::new("/n/a.org"), "#+TRANSCLUDE: [[file:b.org::*Big]]\n", &allow);
+        let out = expand_transclusions(&fs, &IncludeRoots { notes: Path::new("/n"), deny: &[] }, Path::new("/n/a.org"), "#+TRANSCLUDE: [[file:b.org::*Big]]\n", &allow);
         assert_eq!(out.lines().count(), 250);
         assert!(!out.contains('…'));
         let t = transclude(&fs, Path::new("/n/a.org"), "file:b.org::*Big", "", &allow).unwrap();

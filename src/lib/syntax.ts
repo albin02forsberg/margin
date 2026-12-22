@@ -31,6 +31,7 @@ const KEYWORDS: [string, string, string][] = [
   ["call", "runs a named src block: name(x=1)", "call: "],
   ["link", "link abbreviation: NAME TEMPLATE", "link: "],
   ["transclude", "shows another note's text here: [[link]]", "transclude: "],
+  ["include", "shows a file's text here: \"file\" src LANG", 'include: "|"'],
   ["print_bibliography", "lists the cited entries", "print_bibliography:"],
   ["wordgoal", "word goal for this note", "wordgoal: "],
   ["tblfm", "formulas of the table above", "tblfm: "],

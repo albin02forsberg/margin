@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { directive, transcludeProps, transcludeTarget } from "./transclude.ts";
+import { directive, includeFile, includeProps, transcludeProps, transcludeTarget } from "./transclude.ts";
 
 test("transcludeTarget reads the #+TRANSCLUDE: link, any case, with or without a description", () => {
   assert.equal(transcludeTarget("#+TRANSCLUDE: [[file:x.org::*Agenda]]"), "file:x.org::*Agenda");
@@ -17,4 +17,13 @@ test("transcludeProps reads what follows the link (sent to the backend)", () => 
   assert.equal(transcludeTarget("#+TRANSCLUDE: [[file:x.org::12]] :lines -3"), "file:x.org::12");
   assert.equal(transcludeProps("#+TRANSCLUDE: [[id:a][A]]"), "");
   assert.equal(transcludeProps("no directive"), "");
+});
+
+test("includeFile/includeProps read an #+INCLUDE: line, path quoted or bare (#1618)", () => {
+  assert.equal(includeFile('#+INCLUDE: "proj/run me.py" src python :lines "5-20"'), "proj/run me.py");
+  assert.equal(includeProps('#+INCLUDE: "proj/run me.py" src python :lines "5-20"'), 'src python :lines "5-20"');
+  assert.equal(includeFile("  #+include: notes.txt example"), "notes.txt");
+  assert.equal(includeProps("#+include: notes.txt"), "");
+  assert.equal(includeFile("#+INCLUDE:"), null);
+  assert.equal(includeFile('text #+INCLUDE: "x"'), null);
 });
