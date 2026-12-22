@@ -2555,10 +2555,13 @@ fn read_date_ws(input: &str, today: NaiveDate, ws: Weekday) -> Option<When> {
         coming(today, wd)
     } else if let Ok(d) = first.parse::<NaiveDate>() {
         d
-    } else if let Ok(d) = NaiveDate::parse_from_str(&format!("{}-{first}", today.year()), "%Y-%m-%d") {
-        d
+    } else if let Some((m, d)) = first.split_once('-').and_then(|(m, d)| Some((m.parse().ok()?, d.parse().ok()?))) {
+        (0..9).find_map(|k| NaiveDate::from_ymd_opt(today.year() + k, m, d).filter(|x| *x >= today))? // next one, leap day included
     } else if let Ok(day) = first.parse::<u32>() {
-        today.with_day(day)?
+        (0..14).find_map(|k| {
+            let m = today.with_day(1)?.checked_add_months(Months::new(k))?;
+            m.with_day(day).filter(|x| *x >= today)
+        })?
     } else {
         return None;
     };
@@ -2656,7 +2659,7 @@ fn month_day(w: &[&str]) -> Option<(u32, u32, Option<i32>, usize)> {
 
 /// `read_date` for past days: a bare weekday name is the latest such day before today
 /// (a name equal to today's weekday is 7 days back), a month and day without a year the latest
-/// one on or before today, `yesterday` works, and a future date is rejected.
+/// one on or before today (likewise "MM-DD" and a bare day of month), `yesterday` works, and a future date is rejected.
 pub fn read_past_date(input: &str, today: NaiveDate) -> Option<When> {
     let first = input.split_whitespace().next().unwrap_or("").to_lowercase();
     if ["next", "this", "in", "eow", "eom", "eoy", "end"].contains(&first.as_str()) {
@@ -2664,6 +2667,21 @@ pub fn read_past_date(input: &str, today: NaiveDate) -> Option<When> {
     }
     let lower = input.to_lowercase();
     let md = month_day(&lower.split_whitespace().collect::<Vec<_>>());
+    // "MM-DD" / a bare day of month: the latest such date on or before today.
+    let num = |s: &str| (1..=2).contains(&s.len()).then(|| s.parse::<u32>().ok()).flatten();
+    let target = match first.split_once('-') {
+        Some((m, d)) => num(m).zip(num(d)).map(|(m, d)| (Some(m), d)),
+        None => num(&first).map(|d| (None, d)),
+    };
+    if let (Some((m, d)), None) = (target, md) {
+        let first_of_month = today.with_day(1)?;
+        let date = (0..96u32).find_map(|k| match m {
+            Some(m) => NaiveDate::from_ymd_opt(today.year() - k as i32, m, d),
+            None => first_of_month.checked_sub_months(Months::new(k))?.with_day(d),
+        }.filter(|x| *x <= today))?;
+        let rest = input.split_whitespace().skip(1).collect::<Vec<_>>().join(" ");
+        return read_date(&format!("{date} {rest}"), today);
+    }
     if let Some((m, d, None, n)) = md {
         let date = (0..2).find_map(|k| NaiveDate::from_ymd_opt(today.year() - k, m, d).filter(|x| *x <= today))?;
         let rest = input.split_whitespace().skip(n).collect::<Vec<_>>().join(" ");
@@ -4056,6 +4074,30 @@ mod tests {
     }
 
     #[test]
+    fn month_day_and_bare_day_roll_forward() {
+        let t = d("2026-10-02");
+        let day = |s: &str, t: NaiveDate| read_date(s, t).map(|w| w.0);
+        assert_eq!(day("03-01", t), Some(d("2027-03-01")));
+        assert_eq!(day("10-02", t), Some(t));
+        assert_eq!(day("12-24", t), Some(d("2026-12-24")));
+        assert_eq!(day("02-29", t), Some(d("2028-02-29")));
+        assert_eq!(day("2026-03-01", t), Some(d("2026-03-01"))); // explicit years stay
+        assert_eq!(day("1", t), Some(d("2026-11-01")));
+        assert_eq!(day("2", t), Some(t));
+        assert_eq!(day("15", t), Some(d("2026-10-15")));
+        assert_eq!(day("31", d("2026-11-05")), Some(d("2026-12-31")));
+        assert_eq!(day("30", d("2027-01-31")), Some(d("2027-03-30")));
+        assert_eq!(day("03-01 9:00 +1w", t), Some(d("2027-03-01")));
+        assert_eq!(day("02-30", t), None);
+        assert_eq!(day("32", t), None);
+        // The other callers follow (query filters).
+        let (f, _) = query("scheduled:>=03-01", t, &kw(), |_| None, |_, _| false).unwrap();
+        let h = parse(Path::new("/n/a.org"), "* TODO A\nSCHEDULED: <2027-03-02 Tue>\n* TODO B\nSCHEDULED: <2026-11-02 Mon>\n", &kw());
+        let hit: Vec<_> = h.headlines.iter().filter(|x| f(&h, x)).map(|x| x.title.clone()).collect();
+        assert_eq!(hit, vec!["A"]);
+    }
+
+    #[test]
     fn month_names_and_am_pm() {
         let t = d("2026-10-02"); // Friday
         let r = |s: &str| read_date(s, t);
@@ -4108,6 +4150,15 @@ mod tests {
         for future in ["next fri", "in 3 days", "eow", "eom", "end of month", "next week", "this fri", "eoy", "next year", "end of year", "+2tue"] {
             assert_eq!(read_past_date(future, t), None, "{future}");
         }
+        // "MM-DD" and a bare day of month: the latest one on or before today.
+        assert_eq!(read_past_date("03-01", t).unwrap().0, d("2026-03-01"));
+        assert_eq!(read_past_date("12-24", t).unwrap().0, d("2025-12-24"));
+        assert_eq!(read_past_date("10-05", t).unwrap().0, t);
+        assert_eq!(read_past_date("02-29", t).unwrap().0, d("2024-02-29"));
+        assert_eq!(read_past_date("20", t).unwrap().0, d("2026-09-20"));
+        assert_eq!(read_past_date("5", t).unwrap().0, t);
+        assert_eq!(read_past_date("31", t).unwrap().0, d("2026-08-31"));
+        assert_eq!(read_past_date("03-01 9:00", t), Some((d("2026-03-01"), Some("09:00".into()), None, None)));
         // A month and day without a year is the latest one on or before today, in both orders.
         assert_eq!(read_past_date("jun 5", t).unwrap().0, d("2026-06-05"));
         assert_eq!(read_past_date("5 jun 3pm", t), Some((d("2026-06-05"), Some("15:00".into()), None, None)));
