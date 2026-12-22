@@ -512,9 +512,9 @@ fn add_ledger_entry(c: &Config, root: &Path, line: &str) -> Result<String, Strin
 /// Longest agenda window, in days.
 const MAX_AGENDA_DAYS: i64 = 62;
 
-/// The agenda of FILES over FROM..TO (default today..today+7) as org-like text: an Overdue section (when
-/// today is in the window), then one section per day with entries. Done tasks are left out.
-fn agenda(c: &Config, files: &[Arc<org::OrgFile>], rel: &dyn Fn(&Path) -> String, from: Option<&str>, to: Option<&str>) -> Result<String, String> {
+/// The open agenda items of FILES over FROM..TO (default today..today+7, at most 62 days), and the resolved dates.
+/// Shared with `margin --agenda`.
+pub(crate) fn agenda_items(c: &Config, files: &[Arc<org::OrgFile>], from: Option<&str>, to: Option<&str>) -> Result<(Vec<org::Item>, chrono::NaiveDate, chrono::NaiveDate), String> {
     let today = crate::today();
     let from = from.map(|d| crate::date_at(d, today)).transpose()?.unwrap_or(today);
     let to = to.map(|d| crate::date_at(d, today)).transpose()?.unwrap_or(from + chrono::Duration::days(7));
@@ -526,7 +526,13 @@ fn agenda(c: &Config, files: &[Arc<org::OrgFile>], rel: &dyn Fn(&Path) -> String
         return Err(format!("{from}..{to} is {days} days; at most {MAX_AGENDA_DAYS}"));
     }
     let kw = kw_of(c);
-    let items: Vec<org::Item> = org::agenda(files, &kw, from, days, today).into_iter().filter(|i| !i.keyword.as_deref().is_some_and(|k| kw.is_done(k))).collect();
+    Ok((org::agenda(files, &kw, from, days, today).into_iter().filter(|i| !i.keyword.as_deref().is_some_and(|k| kw.is_done(k))).collect(), from, to))
+}
+
+/// The agenda of FILES over FROM..TO (default today..today+7) as org-like text: an Overdue section (when
+/// today is in the window), then one section per day with entries. Done tasks are left out.
+fn agenda(c: &Config, files: &[Arc<org::OrgFile>], rel: &dyn Fn(&Path) -> String, from: Option<&str>, to: Option<&str>) -> Result<String, String> {
+    let (items, from, to) = agenda_items(c, files, from, to)?;
     let line = |i: &org::Item| {
         let mut s = String::from("-");
         let mut add = |p: &str| {
