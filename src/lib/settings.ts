@@ -80,6 +80,9 @@ export const GROUPS: { name: string; fields: Field[] }[] = [
     { key: "ledger_recurring", label: "Recurring entries", kind: "list", hint: "one per line: start date, how often (+1m, +2w, +1y, +7d), then the entry as you'd quick-add it, e.g. 2026-11-01 +1m 1200 rent @landlord #housing; due ones are added on start and each day; a new or edited rule fills in this month only, and an added entry you delete isn't added again" },
     { key: "ledger_review_recurring", label: "Review recurring entries first", kind: "bool", hint: "due recurring entries go to the inbox as Review ledger import entries you accept, like a bank import; off = straight into the ledger" },
   ] },
+  { name: "Flashcards", fields: [
+    { key: "drill_new_per_day", label: "New cards per day", kind: "number", step: 1, hint: "how many never-reviewed :drill: cards Space n d brings in per day, the rest wait for the next day; counted on this machine only, not synced; 0 = no limit" },
+  ] },
   { name: "Areas", fields: [
     { key: "hidden_areas", label: "Show these areas", kind: "list", options: Object.keys(AREAS), hint: "an unticked area's commands leave the command palette and the Space menu; its files and data stay as they are" },
     { key: "disabled_packages", label: "Bundled packages", kind: "list", options: PACKAGES.map((p) => p.id), hint: "built-in features loaded like an init script (insert-timestamp: Space i D); an unticked one isn't loaded, so an init script can replace it; applied on restart or Reload init scripts" },

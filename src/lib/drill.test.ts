@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { addDays, cloze, decks, due, forecast, forecastLine, grade, propValue, type Card, type Cloze } from "./drill.ts";
+import { addDays, capNew, cloze, decks, due, forecast, forecastLine, grade, propValue, type Card, type Cloze } from "./drill.ts";
 
 const card = (title: string, d: string | null, interval: number | null = null, ease: number | null = null): Card => ({ path: "/n/a.org", line: 0, title, body: "x", tags: [], due: d, interval, ease });
 
@@ -77,4 +77,14 @@ test("forecast: due now, new, tomorrow and the next 7 days by due date", () => {
   const f = forecast(cs, "2026-10-23");
   assert.deepEqual(f, { due: 2, new: 2, tomorrow: 1, week: 2 });
   assert.equal(forecastLine(f), "Due now 2 · new 2 · tomorrow 1 · next 7 days 2");
+  assert.equal(forecastLine(f, 1), "Due now 2 · new 1 (of 2) · tomorrow 1 · next 7 days 2");
+});
+
+test("capNew: reviewed cards always, new ones up to the day's limit", () => {
+  const cs = [card("old", "2026-10-01"), card("n1", null), card("n2", null), card("n3", null)];
+  const t = (introduced: number, limit: number) => { const r = capNew(cs, introduced, limit); return [r.cards.map((c) => c.title).join(" "), r.held]; };
+  assert.deepEqual(t(0, 2), ["old n1 n2", 1]);
+  assert.deepEqual(t(1, 2), ["old n1", 2]);
+  assert.deepEqual(t(5, 2), ["old", 3]); // over the limit already (it was lowered)
+  assert.deepEqual(t(9, 0), ["old n1 n2 n3", 0]); // 0 = no limit
 });
