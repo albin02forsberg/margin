@@ -11,6 +11,7 @@ mod feeds;
 mod highlights;
 mod ics;
 mod ledger;
+mod macros;
 mod media;
 mod mcp;
 mod mdimport;
@@ -3902,10 +3903,10 @@ fn stem(path: &Path) -> String {
     path.file_stem().map_or("note".into(), |x| x.to_string_lossy().to_string())
 }
 
-/// TEXT (the buffer of PATH) with its `#+TRANSCLUDE:` (#796) and `#+INCLUDE:` (#1618) lines expanded.
+/// TEXT (the buffer of PATH) with its `#+TRANSCLUDE:` (#796) and `#+INCLUDE:` (#1618) lines, then its `{{{macro}}}` calls (#1617) expanded.
 fn expand(s: &App, path: &Path, text: &str) -> String {
     let (notes, deny) = s.include_roots();
-    notes::expand_transclusions(&s.files(), &notes::IncludeRoots { notes: &notes, deny: &deny }, path, text, &|p| s.check(p))
+    macros::expand(&notes::expand_transclusions(&s.files(), &notes::IncludeRoots { notes: &notes, deny: &deny }, path, text, &|p| s.check(p)))
 }
 
 /// Note PATH's bibliography: its `#+BIBLIOGRAPHY:` files in TEXT, else the setting's (#1358); never an error.

@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { bareTitle, bracketRetitle, completionAt, findTarget, fuzzyTarget, linkHeadings, linkTarget, norm, peekBuffer, peekTarget, retitlePlan, splitTarget, linkAbbrevs, expandLink, hereLink } from "./links.ts";
+import { bareTitle, bracketRetitle, completionAt, findTarget, fuzzyTarget, linkHeadings, linkTarget, norm, peekBuffer, peekTarget, retitlePlan, splitTarget, linkAbbrevs, expandLink, hereLink, macroDefs, macroSpans } from "./links.ts";
+import { readFileSync } from "node:fs";
 
 test("#+LINK abbreviations", () => {
   const a = linkAbbrevs("#+LINK: gh https://g/i/%s\n#+link: q https://x/?q=%h\n#+LINK: p https://p/\n#+LINK: gh dup\n#+LINK: id https://evil/%s\n#+LINK: file x%s\n");
@@ -166,4 +167,15 @@ test("linkAbbrevs skips src/example blocks", () => {
   assert.equal(linkAbbrevs("#+begin_src org\n#+LINK: gh https://x/%s\n#+end_src\n").size, 0);
   assert.equal(linkAbbrevs("#+BEGIN_EXAMPLE\n#+LINK: gh https://x/%s\n#+END_EXAMPLE\n#+LINK: gh https://real/%s\n").get("gh"), "https://real/%s");
   assert.equal(linkAbbrevs("#+begin_src\n#+LINK: gh https://x/%s\n").size, 0);
+});
+
+test("org macros: the cases shared with macros.rs (#1617)", () => {
+  const cases: { name: string; text: string; out: string }[] = JSON.parse(readFileSync(new URL("./macro-cases.json", import.meta.url), "utf8"));
+  for (const c of cases) {
+    let s = c.text;
+    for (const h of macroSpans(c.text).reverse()) s = s.slice(0, h.from) + h.text + s.slice(h.to);
+    assert.equal(s, c.out, c.name);
+  }
+  assert.deepEqual([...macroDefs("#+MACRO: Hi hello $1\n#+macro: hi x\n#+MACRO: empty\n")], [["hi", "hello $1"], ["empty", ""]]);
+  assert.deepEqual(macroSpans("#+MACRO: a A\n#+begin_src"), []);
 });

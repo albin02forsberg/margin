@@ -28,7 +28,7 @@ import { reparents } from "./checklistfit";
 import { checklistToTasks, levelAt, listRange, tasksToChecklist } from "./checklist";
 import { toc } from "./toc";
 import { includeFile, transclusion, transcludeTarget } from "./transclude";
-import { completionAt } from "./links";
+import { completionAt, macroSpans } from "./links";
 import { lineContext, syntaxAt } from "./syntax";
 import { bibEditMatters, bibLine, bibliography, chip, citeAt, citeQuery, cites, citeText, printBibDirective, type BibEntry } from "./cite";
 import { mentions, radio, radioEditMatters, type Radio } from "./radio";
@@ -471,10 +471,22 @@ function radioOf(state: EditorState): Radio {
 const markCache = new Map<string, Decoration>();
 const tokMark = (cls: string) => markCache.get(cls) ?? (markCache.set(cls, Decoration.mark({ class: cls })), markCache.get(cls)!);
 
-/** Inline markup on one line: links, dates, emphasis, footnotes, cookies, radio mentions, inline src_ / call_ forms. */
-function inline(out: Range<Decoration>[], text: string, from: number, active: boolean, conf: OrgConf, rad: Radio) {
+/** The note's `{{{macro}}}` calls and expansions (#1617), once per document. */
+const macroCache = new WeakMap<EditorState["doc"], ReturnType<typeof macroSpans>>();
+function macrosOf(doc: EditorState["doc"]) {
+  if (!macroCache.has(doc)) macroCache.set(doc, macroSpans(doc.toString()));
+  return macroCache.get(doc)!;
+}
+
+/** Inline markup on one line: macros, links, dates, emphasis, footnotes, cookies, radio mentions, inline src_ / call_ forms. */
+function inline(out: Range<Decoration>[], text: string, from: number, active: boolean, conf: OrgConf, rad: Radio, mac: ReturnType<typeof macroSpans>) {
   const taken: [number, number][] = [];
   const free = (a: number, b: number) => !taken.some(([x, y]) => a < y && b > x);
+  // Macro calls (#1617): the expansion in place off the cursor line, the call as its tooltip; the source is untouched.
+  for (const h of mac) if (h.from >= from && h.to <= from + text.length) {
+    taken.push([h.from, h.to]);
+    out.push(active ? mark("cm-org-macro-raw").range(h.from, h.to) : Decoration.replace({ widget: new Glyph(h.text, "cm-org-macro", text.slice(h.from - from, h.to - from)) }).range(h.from, h.to));
+  }
   for (const m of text.matchAll(LINK)) {
     const s = from + m.index!, e = s + m[0].length;
     taken.push([s, e]);
@@ -540,7 +552,7 @@ function decorate(view: EditorView, blocks: Block[], tables: Tbl[]): DecorationS
   const activeLines = new Set(view.state.selection.ranges.map((r) => doc.lineAt(r.head).number));
   const isKw = (w: string) => conf.todo.includes(w) || conf.done.includes(w);
   const highlighted = new Set<Block>();
-  const rad = radioOf(view.state);
+  const rad = radioOf(view.state), mac = macrosOf(doc);
   let last = 0;
   for (const vr of view.visibleRanges) {
     for (let pos = vr.from; pos <= vr.to; ) {
@@ -571,7 +583,7 @@ function decorate(view: EditorView, blocks: Block[], tables: Tbl[]): DecorationS
           if (!active && t.length) out.push(hide.range(from, ln.to));
         } else {
           out.push(line(cls).range(from));
-          if (!code) inline(out, t, from, active, conf, rad);
+          if (!code) inline(out, t, from, active, conf, rad, mac);
         }
         continue;
       }
@@ -615,7 +627,7 @@ function decorate(view: EditorView, blocks: Block[], tables: Tbl[]): DecorationS
         }
         if (cryptUnlocked(view.state, n)) out.push(Decoration.widget({ widget: new Glyph(" 🔓 not locked · Space n q", "cm-org-crypt"), side: 1 }).range(ln.to));
         if (done && at < end) out.push(mark("cm-org-done-title").range(at, end));
-        if (at < end) inline(out, doc.sliceString(at, end), at, active, conf, rad);
+        if (at < end) inline(out, doc.sliceString(at, end), at, active, conf, rad, mac);
         continue;
       }
 
@@ -631,7 +643,7 @@ function decorate(view: EditorView, blocks: Block[], tables: Tbl[]): DecorationS
       }
       if (/^\s*#\+\w+/.test(t)) { out.push(line("cm-org-meta").range(from)); continue; }
       if (/^\s*#(\s|$)/.test(t)) { out.push(line("cm-org-comment").range(from)); continue; }
-      if (/^\s*(SCHEDULED|DEADLINE|CLOSED):/.test(t)) { out.push(line("cm-org-planning").range(from)); inline(out, t, from, active, conf, rad); continue; }
+      if (/^\s*(SCHEDULED|DEADLINE|CLOSED):/.test(t)) { out.push(line("cm-org-planning").range(from)); inline(out, t, from, active, conf, rad, mac); continue; }
       if (/^\s*:[\w-]+:/.test(t)) { out.push(line("cm-org-drawer").range(from)); continue; }
       if (/^\s*-{5,}\s*$/.test(t)) {
         out.push(line("cm-org-hr").range(from));
@@ -655,7 +667,7 @@ function decorate(view: EditorView, blocks: Block[], tables: Tbl[]): DecorationS
           else out.push(mark("cm-org-check-raw").range(cb, cb + 3));
         }
       }
-      inline(out, t, from, active, conf, rad);
+      inline(out, t, from, active, conf, rad, mac);
     }
   }
   return Decoration.set(out, true);
@@ -1488,6 +1500,8 @@ const theme = EditorView.theme({
   ".cm-org-link-raw": { color: "var(--link)" },
   ".cm-org-cite": { color: "var(--link)", fontSize: "0.9em", background: "color-mix(in srgb, var(--link) 12%, transparent)", borderRadius: "var(--radius-sm)", padding: "0.1em 0.35em", cursor: "help" },
   ".cm-org-cite-raw": { color: "var(--link)" },
+  ".cm-org-macro": { borderBottom: "1px dotted var(--dim)", cursor: "help" },
+  ".cm-org-macro-raw": { color: "var(--dim)" },
   ".cm-org-bibliography": { color: "var(--dim)", background: "var(--panel)", borderLeft: "3px solid var(--border)", padding: "0.2em 0.8em 0.2em 2.2em", margin: "0.1em 0 0.3em", fontSize: "0.92em", userSelect: "none", borderRadius: "0 var(--radius-sm) var(--radius-sm) 0" },
   "div.cm-org-bibliography": { paddingLeft: "0.8em", fontStyle: "italic" },
   ".cm-org-cite-missing": { textDecoration: "underline wavy", textDecorationColor: "var(--todo)", textUnderlineOffset: "3px" },
