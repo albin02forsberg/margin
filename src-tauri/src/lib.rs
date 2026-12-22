@@ -4114,15 +4114,100 @@ fn open_paths(app: &AppHandle, args: &[String], cwd: &Path) -> Vec<Value> {
     open_args(args, cwd).into_iter().map(|(p, line)| json!({ "path": p, "line": line, "ok": s.check(&p).is_ok() })).collect()
 }
 
-/// Files named on the command line of the first launch, once (the frontend pulls them on mount).
+/// A `margin://` link (#1630): `open?file=REL[&line=N]` (N 1-based) or `open?id=ID`.
+#[derive(Debug, PartialEq)]
+enum Deep {
+    File(String, Option<u32>),
+    Id(String),
+}
+
+/// Percent-decodes S (`+` stays a plus); a stray `%` or a non-UTF-8 result is an error.
+fn pct_decode(s: &str) -> R<String> {
+    let (b, mut o, mut i) = (s.as_bytes(), vec![], 0);
+    while i < b.len() {
+        if b[i] == b'%' {
+            let h = b.get(i + 1..i + 3).filter(|h| h.iter().all(u8::is_ascii_hexdigit)).ok_or_else(|| format!("bad %-escape in {s}"))?;
+            o.push(u8::from_str_radix(std::str::from_utf8(h).unwrap(), 16).unwrap());
+            i += 3;
+        } else {
+            o.push(b[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(o).map_err(|_| format!("bad %-escape in {s}"))
+}
+
+fn parse_deeplink(url: &str) -> R<Deep> {
+    let rest = url.strip_prefix("margin://").ok_or_else(|| format!("not a margin:// link: {url}"))?;
+    let rest = rest.split('#').next().unwrap_or_default();
+    let (route, q) = rest.split_once('?').unwrap_or((rest, ""));
+    if route.trim_end_matches('/') != "open" {
+        return Err(format!("unknown margin:// link: {route}"));
+    }
+    let (mut file, mut line, mut id) = (None, None, None);
+    for kv in q.split('&').filter(|s| !s.is_empty()) {
+        let (k, v) = kv.split_once('=').unwrap_or((kv, ""));
+        let v = pct_decode(v)?;
+        match k {
+            "file" => file = Some(v),
+            "line" => line = Some(v.parse::<u32>().map_err(|_| format!("bad line in margin:// link: {v}"))?),
+            "id" => id = Some(v),
+            _ => {}
+        }
+    }
+    match (file, id) {
+        (Some(f), None) if !f.is_empty() => Ok(Deep::File(f, line)),
+        (None, Some(i)) if !i.is_empty() => Ok(Deep::Id(i)),
+        _ => Err("margin://open needs file= or id=".into()),
+    }
+}
+
+/// D for the frontend's openPaths: `{id}` (resolved there like an `id:` link), or an existing note
+/// under NOTES; `file` is relative to NOTES, never absolute and never with `..`.
+fn deeplink_target(notes: &Path, d: Deep) -> R<Value> {
+    let (f, line) = match d {
+        Deep::Id(id) => return Ok(json!({ "id": id })),
+        Deep::File(f, line) => (f, line),
+    };
+    let rel = Path::new(&f);
+    if rel.has_root() || rel.components().any(|c| matches!(c, Component::ParentDir | Component::Prefix(_) | Component::RootDir)) {
+        return Err(format!("margin:// links open notes by their path in the notes folder, not {f}"));
+    }
+    let p = rel.components().fold(notes.to_path_buf(), |p, c| if let Component::Normal(c) = c { p.join(c) } else { p });
+    in_notes(notes, &p)?;
+    if !p.is_file() {
+        return Err(format!("No note {f}"));
+    }
+    Ok(json!({ "path": p, "line": line.map(|l| l.saturating_sub(1)), "ok": true }))
+}
+
+/// Targets that arrived before the frontend pulled take_open_paths; None once it has.
+static PENDING_OPEN: Mutex<Option<Vec<Value>>> = Mutex::new(Some(vec![]));
+
+/// Opens margin:// URLS: shows the window and hands the targets (a bad link is `{error}`) to the
+/// frontend, or keeps them for take_open_paths on a cold start.
+fn open_deeplinks(app: &AppHandle, urls: &[String]) {
+    if urls.is_empty() {
+        return;
+    }
+    let notes = app.state::<App>().cfg().notes();
+    let v: Vec<Value> = urls.iter().map(|u| parse_deeplink(u).and_then(|d| deeplink_target(&notes, d)).unwrap_or_else(|e| json!({ "error": e }))).collect();
+    tray::show(app);
+    match PENDING_OPEN.lock().unwrap().as_mut() {
+        Some(q) => q.extend(v),
+        None => drop(app.emit("open-path", v)),
+    }
+}
+
+/// Files named on the command line of the first launch and margin:// links that came before the
+/// frontend was ready, once (the frontend pulls them on mount).
 #[tauri::command]
 fn take_open_paths(app: AppHandle) -> Vec<Value> {
-    static TAKEN: AtomicBool = AtomicBool::new(false);
-    if TAKEN.swap(true, Ordering::SeqCst) {
-        return vec![];
-    }
+    let Some(q) = PENDING_OPEN.lock().unwrap().take() else { return vec![] };
     let args: Vec<String> = std::env::args().collect();
-    std::env::current_dir().map(|d| open_paths(&app, &args, &d)).unwrap_or_default()
+    let mut v = std::env::current_dir().map(|d| open_paths(&app, &args, &d)).unwrap_or_default();
+    v.extend(q);
+    v
 }
 
 /// `margin --mcp`: the read-only MCP server on stdin/stdout (#929), without starting the app.
@@ -4155,6 +4240,7 @@ pub fn run() {
                 let _ = app.emit("open-path", files);
             }
         }))
+        .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_process::init())
         .setup(|app| {
@@ -4172,6 +4258,24 @@ pub fn run() {
             org::set_week_start(cfg.week_start());
             app.manage(App { cfg_path, cfg: Mutex::new(cfg), cfg_error: Mutex::new(cfg_error), profile: Mutex::new(profile), cache: Default::default(), watcher: Mutex::new(None), semantic: Mutex::new(None), crypt: Mutex::new(None) });
             watch(app.handle());
+            {
+                // margin:// links: macOS sends them as events (cold start too); Linux/Windows pass them
+                // as the only argument, which the plugin read before this listener existed.
+                use tauri_plugin_deep_link::DeepLinkExt;
+                let h = app.handle().clone();
+                app.deep_link().on_open_url(move |e| open_deeplinks(&h, &e.urls().iter().map(|u| u.to_string()).collect::<Vec<_>>()));
+                #[cfg(not(target_os = "macos"))]
+                if let Ok(Some(u)) = app.deep_link().get_current() {
+                    open_deeplinks(app.handle(), &u.iter().map(|u| u.to_string()).collect::<Vec<_>>());
+                }
+                // An AppImage gets no .desktop MimeType when "installed", so register the scheme at runtime.
+                #[cfg(target_os = "linux")]
+                if std::env::var_os("APPIMAGE").is_some() {
+                    if let Err(e) = app.deep_link().register_all() {
+                        eprintln!("margin:// scheme: {e}");
+                    }
+                }
+            }
             {
                 let c = app.state::<App>().cfg();
                 apply_spellcheck(app.handle(), c.spellcheck, &c.spellcheck_languages);
@@ -5475,6 +5579,32 @@ mod tests {
         let r = open_args(&a(&["margin", "--capture", "a.org:42", "sub/../a.org", "./a.org", "nope.org", "a.org:x"]), &d);
         assert_eq!(r, vec![(d.join("a.org"), Some(42)), (d.join("a.org"), None), (d.join("a.org"), None), (d.join("a.org"), None)]);
         assert!(r.iter().all(|(p, _)| !p.components().any(|c| c == Component::ParentDir)));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn deeplinks_open_notes_by_file_or_id_and_nothing_else() {
+        use Deep::*;
+        assert_eq!(parse_deeplink("margin://open?file=sub%2Fa%20b.org&line=3"), Ok(File("sub/a b.org".into(), Some(3))));
+        assert_eq!(parse_deeplink("margin://open/?id=4f2a-%C3%A5#x"), Ok(Id("4f2a-å".into())));
+        assert_eq!(parse_deeplink("margin://open?file=c++.org"), Ok(File("c++.org".into(), None)));
+        for bad in ["margin://open?file=a%2", "margin://open?file=a%zz", "margin://open?file=%FF", "margin://open?file=a&line=x", "margin://capture?title=x",
+            "margin://open", "margin://open?file=", "margin://open?file=a&id=b", "https://open?file=a"] {
+            assert!(parse_deeplink(bad).is_err(), "{bad}");
+        }
+        let d = std::env::temp_dir().join(format!("margin-deep-{}", std::process::id()));
+        let notes = d.join("notes");
+        std::fs::create_dir_all(notes.join("sub")).unwrap();
+        std::fs::create_dir_all(d.join("data")).unwrap();
+        std::fs::write(notes.join("sub/a.org"), "").unwrap();
+        std::fs::write(d.join("data/time.log"), "").unwrap();
+        let t = |f: &str, l| deeplink_target(&notes, File(f.into(), l));
+        assert_eq!(t("sub/a.org", Some(3)), Ok(json!({ "path": notes.join("sub/a.org"), "line": 2, "ok": true })));
+        assert_eq!(t("./sub/a.org", None), Ok(json!({ "path": notes.join("sub/a.org"), "line": null, "ok": true })));
+        for bad in ["../data/time.log", "sub/../../data/time.log", d.join("data/time.log").to_str().unwrap(), notes.join("sub/a.org").to_str().unwrap(), "nope.org", "sub"] {
+            assert!(t(bad, None).is_err(), "{bad}");
+        }
+        assert_eq!(deeplink_target(&notes, Id("x".into())), Ok(json!({ "id": "x" })));
         std::fs::remove_dir_all(&d).unwrap();
     }
 
