@@ -60,7 +60,9 @@ test("src languages and header arguments babel.ts reads", () => {
   assert.equal(pick("#+begin_src sh :ta", "tangle"), "#+begin_src sh :tangle |");
   assert.equal(pick("#+begin_src sh :exp", "exports"), "#+begin_src sh :exports |");
   assert.equal(pick("#+begin_src sh :res", "results"), "#+begin_src sh :results |");
-  assert.deepEqual(labels("#+begin_src sh :results "), ["silent", "none", "append", "table", "file"]);
+  assert.deepEqual(labels("#+begin_src sh :results "), ["silent", "none", "append", "table", "output", "value", "file"]);
+  assert.deepEqual(labels("#+begin_src sh :cache "), ["yes", "no"]);
+  assert.deepEqual(labels("#+begin_src sh :exports "), ["code", "results", "both", "none"]);
   assert.equal(pick("#+BEGIN_SRC sh :noweb ye", "yes"), "#+BEGIN_SRC sh :noweb yes|");
   assert.ok(labels("#+begin_src sh :dir ") == null);
   assert.deepEqual(labels("#+begin_src sh :eval "), ["no", "never", "query", "yes"]);
