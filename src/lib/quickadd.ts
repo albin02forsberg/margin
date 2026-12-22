@@ -1,9 +1,10 @@
 // Quick-add: peel trailing `#tag`, `!A|B|C` and date words off a task title.
 export type QuickAdd = { title: string; tags: string[]; priority: string; dates: { title: string; date: string }[] };
 
-const DATE_WORD = /^(today|tomorrow|eow|eom|(mon|tue|wed|thu|fri|sat|sun)[a-z]*|\+\d+[dwmy]|(\d{4}-)?\d{1,2}-\d{1,2}|\d{1,2}:\d{2})$/i;
-/** Multi-word date phrases, peeled as one unit ("next fri", "in 3 days", "end of month"). */
-const DATE_PHRASE = /^(next [a-z]+|in \d+ (day|week|month|year)s?|end of (week|month))$/i;
+const DATE_WORD = /^(today|tomorrow|eow|eom|noon|(mon|tue|wed|thu|fri|sat|sun)[a-z]*|\+\d+[dwmy]|(\d{4}-)?\d{1,2}-\d{1,2}|\d{1,2}:\d{2}|\d{1,2}(:\d{2})?[ap]m)$/i;
+const MONTH = "(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\\.?", DAY = "\\d{1,2}(st|nd|rd|th)?";
+/** Multi-word date phrases, peeled as one unit ("next fri", "in 3 days", "end of month", "jun 5", "5 june 2027", "3 pm"). */
+const DATE_PHRASE = new RegExp(`^(next [a-z]+|in \\d+ (day|week|month|year)s?|end of (week|month)|${MONTH} ${DAY},?( \\d{4})?|${DAY} ${MONTH}( \\d{4})?|\\d{1,2}(:\\d{2})? [ap]m)$`, "i");
 
 /** `dates` are candidate (title, raw date text) splits, longest date first; the caller validates them
  *  (the grammar lives in Rust: `date_preview`). Only a trailing run is taken and the title never ends up empty. */
