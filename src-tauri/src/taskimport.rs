@@ -93,6 +93,22 @@ fn todoist_due(due: &str, today: NaiveDate) -> Option<String> {
     if let Some(d) = todoist_weekly(due, today) {
         return Some(stamp((d, None), "+1w"));
     }
+    // A yearless date is this year's, even when past (an export lists what it already has), not rolled forward.
+    let lower = due.to_lowercase();
+    let w: Vec<&str> = lower.split_whitespace().collect();
+    let md = match crate::org::month_day(&w) {
+        Some((m, d, None, n)) => Some((m, d, n)),
+        _ => w.first().and_then(|f| f.split_once('-')).and_then(|(m, d)| Some((m.parse().ok()?, d.parse().ok()?, 1))).filter(|_| w[0].len() <= 5),
+    };
+    let year_fixed;
+    let due = match md {
+        Some((m, d, n)) => {
+            NaiveDate::from_ymd_opt(today.year(), m, d)?;
+            year_fixed = format!("{}-{m:02}-{d:02} {}", today.year(), w[n..].join(" "));
+            year_fixed.as_str()
+        }
+        None => due,
+    };
     match crate::org::read_date(due, today)? {
         (d, t, None, None) => Some(stamp((d, t.and_then(|t| NaiveTime::parse_from_str(t.get(..5)?, "%H:%M").ok())), "")),
         _ => None,
@@ -496,7 +512,12 @@ project,Odd,,,,,,,,,\n";
         assert_eq!(due("tomorrow").as_deref(), Some("<2026-01-10 Sat>"));
         assert_eq!(due("mon 9am").as_deref(), Some("<2026-01-12 Mon 09:00>"));
         assert_eq!(due("monthly").as_deref(), Some("<2026-01-09 Fri +1m>"), "a repeater, not a Monday");
-        for s in ["", "every weekday", "every 3rd", "every last day", "someday", "mon +1w"] {
+        assert_eq!(due("Jan 5").as_deref(), Some("<2026-01-05 Mon>"), "past stays this year");
+        assert_eq!(due("5 Jan 9am").as_deref(), Some("<2026-01-05 Mon 09:00>"));
+        assert_eq!(due("Dec 30").as_deref(), Some("<2026-12-30 Wed>"));
+        assert_eq!(due("01-05").as_deref(), Some("<2026-01-05 Mon>"));
+        assert_eq!(due("Jan 5 2027").as_deref(), Some("<2027-01-05 Tue>"));
+        for s in ["Feb 30", "", "every weekday", "every 3rd", "every last day", "someday", "mon +1w"] {
             assert_eq!(due(s), None, "{s}");
         }
     }
