@@ -165,7 +165,7 @@ month calendar shows both on their day (🎂 / 💍), apart from the task counts
 
 **Flashcards** — tag a heading `:drill:` and it becomes a card: the title is the question, its
 own text (below any planning line and drawers, subheadings excluded) the answer. `Space n d`
-asks for a deck, which can be all cards, one note's, or one tag's (own or inherited from a parent or
+asks for a deck, which can be all cards, one note's (named by its path, e.g. `work/ideas`), one folder's (`books/`, nested notes included), or one tag's (own or inherited from a parent or
 `#+filetags`), each listed with its due and total counts. The picker is skipped when all the cards are in one
 untagged note. It then reviews that deck's due cards: `Space`/`Enter` shows the answer, then `1`–`4` grades it
 (again / hard / good / easy; "again" comes back later in the session). A line under the header shows

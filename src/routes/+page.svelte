@@ -2641,7 +2641,7 @@
    *  schedule to its drawer (undo: Space n u). */
   async function reviewDrill() {
     const t = new Date(), today = `${t.getFullYear()}-${pad(t.getMonth() + 1)}-${pad(t.getDate())}`;
-    const all = drillDecks(await call<Card[]>("drill_cards"));
+    const all = drillDecks(await call<Card[]>("drill_cards"), cfg.notes);
     if (!all[0].cards.length) return flash("No flashcards (tag a heading :drill:, its text is the answer)");
     // One note and no tags: every deck is "All", so there is nothing to pick.
     const deck = all.length <= 2 ? all[0] : await pick({ prompt: "Review a deck", items: all.map((d) => ({ label: d.label, value: d, detail: `${drillDue(d.cards, today).length} due of ${d.cards.length}` })) });
