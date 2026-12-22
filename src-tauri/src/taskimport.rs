@@ -2,7 +2,7 @@
 // <notes>/imported/<name>.org (`<name>-2.org`… on a re-run). The source is only read; the note is
 // created new, never written over.
 
-use chrono::{NaiveDate, NaiveDateTime, NaiveTime};
+use chrono::{Datelike, NaiveDate, NaiveDateTime, NaiveTime};
 use regex::Regex;
 use serde::Serialize;
 use std::io::Write;
@@ -67,6 +67,36 @@ fn todoist_rec(s: &str) -> Option<String> {
     let c = R.captures(s.trim())?;
     let unit = c.get(2).or(c.get(3)).unwrap().as_str().to_ascii_lowercase();
     Some(format!("+{}{}", c.get(1).map_or("1", |m| m.as_str()), if unit == "dai" { 'd' } else { unit.as_bytes()[0] as char }))
+}
+
+/// Todoist `every friday` / `every fri`: the next such day on or after TODAY.
+fn todoist_weekly(s: &str, today: NaiveDate) -> Option<NaiveDate> {
+    let w = s.trim().to_ascii_lowercase();
+    let w = w.strip_prefix("every")?.trim_start();
+    const DAYS: [&str; 7] = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
+    let i = DAYS.iter().position(|d| w.len() >= 3 && d.starts_with(w))? as i64;
+    Some(today + chrono::Duration::days((i - today.weekday().num_days_from_monday() as i64).rem_euclid(7)))
+}
+
+/// A Todoist DATE column as a stamp: ISO, `every 2 weeks`, `every monday`, else what the date prompts read
+/// (`tomorrow`, `mon`, `next fri 9am`…, but no repeater or warning cookie of its own).
+fn todoist_due(due: &str, today: NaiveDate) -> Option<String> {
+    if due.is_empty() {
+        return None;
+    }
+    if let Some(d) = date(due) {
+        return Some(stamp(d, ""));
+    }
+    if let Some(r) = todoist_rec(due) {
+        return Some(stamp((today, None), &r));
+    }
+    if let Some(d) = todoist_weekly(due, today) {
+        return Some(stamp((d, None), "+1w"));
+    }
+    match crate::org::read_date(due, today)? {
+        (d, t, None, None) => Some(stamp((d, t.and_then(|t| NaiveTime::parse_from_str(t.get(..5)?, "%H:%M").ok())), "")),
+        _ => None,
+    }
 }
 
 fn parse_todotxt(text: &str, s: &mut Summary) -> Vec<Task> {
@@ -152,8 +182,7 @@ fn parse_todoist(rows: &[Vec<String>], today: NaiveDate, s: &mut Summary) -> Vec
                 t.pri = match get(pri) { "1" => Some('A'), "2" => Some('B'), "3" => Some('C'), _ => None };
                 let (due, dead) = (get(date_c), get(dl));
                 let dead_d = date(dead);
-                let rep = todoist_rec(due);
-                let due_s = date(due).map(|d| stamp(d, "")).or(rep.as_ref().map(|r| stamp((today, None), r)));
+                let due_s = todoist_due(due, today);
                 if dead_d.is_some() { t.scheduled = due_s.clone() } else { t.deadline = due_s.clone() }
                 if let Some(d) = dead_d {
                     t.deadline = Some(stamp(d, ""));
@@ -301,7 +330,7 @@ project,Odd,,,,,,,,,\n";
     fn todoist_nests_sections_and_indents_and_keeps_notes() {
         let d = tmp("csv");
         let (s, out) = run(&d, "My Project.csv", TODOIST, false);
-        assert_eq!((s.format.as_str(), s.tasks, s.done, s.dated, s.priorities, s.skipped), ("Todoist CSV", 3, 0, 2, 2, 1));
+        assert_eq!((s.format.as_str(), s.tasks, s.done, s.dated, s.priorities, s.skipped), ("Todoist CSV", 3, 0, 3, 2, 1));
         assert_eq!(s.file, "imported/my_project.org");
         assert_eq!(
             out,
@@ -310,8 +339,22 @@ project,Odd,,,,,,,,,\n";
 ** NEXT Book hotel\nDEADLINE: <2026-03-10 Tue> SCHEDULED: <2026-01-10 Sat +2w>\nRemember passport\n\
 * Later\n\
 ** Ideas\n\
-*** NEXT [#B] Write post\nDue: every monday\n"
+*** NEXT [#B] Write post\nDEADLINE: <2026-01-12 Mon +1w>\n"
         );
+    }
+
+    #[test]
+    fn todoist_due_strings() {
+        let fri = NaiveDate::from_ymd_opt(2026, 1, 9).unwrap();
+        let due = |s: &str| todoist_due(s, fri);
+        assert_eq!(due("every friday").as_deref(), Some("<2026-01-09 Fri +1w>"), "today when it is that day");
+        assert_eq!(due("Every Mon").as_deref(), Some("<2026-01-12 Mon +1w>"));
+        assert_eq!(due("tomorrow").as_deref(), Some("<2026-01-10 Sat>"));
+        assert_eq!(due("mon 9am").as_deref(), Some("<2026-01-12 Mon 09:00>"));
+        assert_eq!(due("monthly").as_deref(), Some("<2026-01-09 Fri +1m>"), "a repeater, not a Monday");
+        for s in ["", "every weekday", "every 3rd", "every last day", "someday", "mon +1w"] {
+            assert_eq!(due(s), None, "{s}");
+        }
     }
 
     #[test]
