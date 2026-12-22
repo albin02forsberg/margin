@@ -75,7 +75,7 @@ function resultBody(ls: Line[], i: number, j: number): string {
   let b = ls.slice(i, j).map((l) => l.text);
   if (/^\s*:( |$)/.test(b[0] ?? "")) return b.map((t) => t.replace(/^\s*:( |$)/, "")).join("\n");
   if (/^\s*(#\+begin_|:RESULTS:\s*$)/i.test(b[0] ?? "")) b = b.slice(1, -1);
-  return dedent(b).map((l) => l.replace(/^(\s*),(?=\*|#\+)/, "$1")).join("\n");
+  return dedent(b).map((l) => l.replace(/^(\s*),(?=\*|#\+|:end:\s*$)/i, "$1")).join("\n");
 }
 
 /** The `#+RESULTS:` line (and its result) right after the line ending at END, blank lines skipped, else null.
@@ -109,8 +109,10 @@ export async function cacheKey(code: string, vars: Var[], args: Record<string, s
  *  HASH (`:cache yes`) writes `#+RESULTS[hash]:`; on append it replaces the old head's hash. TABLE: OUTPUT is an org
  *  table (`tableOutput`), written as it is; appended to a table (or empty result) it adds rows, to anything else `: ` lines.
  *  HEADER (`:var` gave the block a header row, which `tableOutput` re-adds): a first row repeating a headed old table's header is dropped.
+ *  DRAWER (`:results drawer`): the output goes bare between `:results:` and `:end:` under `#+RESULTS:` (lines starting
+ *  `*`, `#+` or `:END:` comma-escaped); WRAP and TABLE win over it, and appending to a drawer with DRAWER set adds inside it, before `:end:` (without it the drawer becomes `: ` lines).
  *  LINK (`:results file`): the result is `[[file:LINK]]` instead of OUTPUT; a file result is one link, so it always replaces. */
-export function resultsChange(text: string, src: Pick<Src, "indent" | "end">, output: string, name = "", append = false, wrap?: string, hash = "", table = false, link = "", header = false): { from: number; to: number; insert: string } {
+export function resultsChange(text: string, src: Pick<Src, "indent" | "end">, output: string, name = "", append = false, wrap?: string, hash = "", table = false, link = "", header = false, drawer = false): { from: number; to: number; insert: string } {
   const r = resultsAt(text, src.end), tbl = table && (!append || !r || r.empty || /^\s*\|/.test(r.body));
   if (link) {
     const res = `${src.indent}#+RESULTS${hash ? `[${hash}]` : ""}:${name ? " " + name : ""}\n${src.indent}[[file:${link}]]`;
@@ -121,6 +123,10 @@ export function resultsChange(text: string, src: Pick<Src, "indent" | "end">, ou
   let res = `${src.indent}#+RESULTS${tag}:${name ? " " + name : ""}` + lns;
   const w = wrap === undefined || append ? null : /^(\w+)\s*(.*)$/.exec(wrap.trim() || "results");
   if (w) res = `${src.indent}#+RESULTS${tag}:${name ? " " + name : ""}\n${src.indent}#+begin_${w[1]}${w[2] ? " " + w[2] : ""}` + (body ? "\n" + body.split("\n").map((l) => src.indent + l.replace(/^(\s*)(?=\*|#\+)/, "$1,")).join("\n") : "") + `\n${src.indent}#+end_${w[1]}`;
+  const dr = r && !r.empty && /^\s*:RESULTS:\s*$/i.test(text.slice(r.from + r.head.length + 1, r.to).split("\n", 1)[0]);
+  const esc = (t: string) => t.split("\n").map((l) => src.indent + l.replace(/^(\s*)(?=\*|#\+|:end:\s*$)/i, "$1,")).join("\n");
+  if (append && drawer && dr && !tbl && body) { const at = text.lastIndexOf("\n", r.to - 1) + 1; return { from: at, to: at, insert: esc(body) + "\n" }; }
+  if (drawer && !w && !tbl && !(append && r)) res = `${src.indent}#+RESULTS${tag}:${name ? " " + name : ""}\n${src.indent}:results:` + (body ? "\n" + esc(body) : "") + `\n${src.indent}:end:`;
   if (r && append) {
     const head = hash ? r.head.replace(/#\+RESULTS(\[[^\]]*\])?:/i, `#+RESULTS${tag}:`) : r.head, hl = r.from + r.head.length;
     if (tbl && !r.empty && !r.colon && body) {
@@ -186,6 +192,12 @@ export function resultsMode(args: Record<string, string>): "replace" | "silent" 
   const w = (args.results ?? "").toLowerCase().split(/\s+/);
   return (["silent", "none", "append"] as const).find((m) => w.includes(m)) ?? "replace";
 }
+
+/** `:results drawer` (or `raw`, which has no end marker to replace it by): the output goes in a `:results:` drawer. */
+export const resultsDrawer = (args: Record<string, string>) => (args.results ?? "").toLowerCase().split(/\s+/).some((w) => w === "drawer" || w === "raw");
+
+/** The `:wrap` of a block for `resultsChange`: `:results org` is `:wrap src org`, which an explicit `:wrap` overrides. */
+export const resultsWrap = (args: Record<string, string>) => args.wrap ?? ((args.results ?? "").toLowerCase().split(/\s+/).includes("org") ? "src org" : undefined);
 
 /** `:results table` (any order with the other `:results` words): the output is written as an org table (`tableOutput`). */
 export const resultsTable = (args: Record<string, string>) => (args.results ?? "").toLowerCase().split(/\s+/).includes("table");

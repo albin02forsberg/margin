@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { srcAt, srcBlocks, resultsChange, diagramKey, headerArgs, tangleFiles, parseVars, named, callAt, babelJob, tableInput, shellVars, varsFor, valueCode, blockArgs, fileArgs, expandNoweb, resultsMode, evalMode, wrapCode, resultsStatus, resultsAt, cacheKey, tableOutput, resultsTable, runOrder, fileTarget, resultsFile, withFile, inlineForms, inlineAt, inlineResult, jobArgs, type Tangled, type Job } from "./babel.ts";
+import { srcAt, srcBlocks, resultsChange, diagramKey, headerArgs, tangleFiles, parseVars, named, callAt, babelJob, tableInput, shellVars, varsFor, valueCode, blockArgs, fileArgs, expandNoweb, resultsMode, resultsDrawer, resultsWrap, evalMode, wrapCode, resultsStatus, resultsAt, cacheKey, tableOutput, resultsTable, runOrder, fileTarget, resultsFile, withFile, inlineForms, inlineAt, inlineResult, jobArgs, type Tangled, type Job } from "./babel.ts";
 import { execFileSync } from "node:child_process";
 
 test("headerArgs reads :key value pairs, quoted values and bare keys", () => {
@@ -765,4 +765,28 @@ test(":var of a :results file result is the file's path (joined to the note's fo
   assert.deepEqual(v("[[file:/abs/x.png]]", "/n"), [["img", "/abs/x.png", "str"]]);
   assert.deepEqual(v("[[file:x.org::*Head]]", "/n/"), [["img", "/n/x.org", "str"]], "::search stripped");
   assert.deepEqual(v(": plain", "/n"), [["img", "plain", "ref"]]);
+});
+
+test("resultsChange with :results drawer writes a :results: drawer, replaced, appended inside and read back", () => {
+  const apply = (t: string, o: string, append = false, wrap?: string, drawer = true) => ((c) => t.slice(0, c.from) + c.insert + t.slice(c.to))(resultsChange(t, srcBlocks(t)[0], o, "n", append, wrap, "", false, "", false, drawer));
+  const t = "#+NAME: n\n#+begin_src sh\nx\n#+end_src";
+  const d = apply(t, "a\nb\n");
+  assert.equal(d, t + "\n\n#+RESULTS: n\n:results:\na\nb\n:end:");
+  assert.equal(apply(d + "\nafter\n", "z"), t + "\n\n#+RESULTS: n\n:results:\nz\n:end:\nafter\n", "re-run replaces");
+  assert.equal(apply(d + "\nafter\n", "c", true), t + "\n\n#+RESULTS: n\n:results:\na\nb\nc\n:end:\nafter\n", "append goes inside");
+  assert.equal(apply(d, "c", true, undefined, false), t + "\n\n#+RESULTS: n\n: a\n: b\n: c", "without the flag a drawer becomes : lines");
+  assert.match(apply(t + "\n\n#+RESULTS: n\n: o", "c", true), /\n: o\n:results:\nc\n:end:$|: o\n: c$/, "other results keep the old path");
+  const e = apply(t, "* h\n#+x\n:END:\nok");
+  assert.match(e, /\n:results:\n,\* h\n,#\+x\n,:END:\nok\n:end:$/);
+  assert.equal(named(e, "n")?.result, "* h\n#+x\n:END:\nok", "escapes are undone");
+  assert.equal(resultsAt(e + "\nafter", srcBlocks(e)[0].end)?.to, e.length, "the drawer is not closed early");
+  assert.match(apply(t, "a", false, "quote"), /#\+begin_quote/, ":wrap wins");
+  assert.equal(apply(t, ""), t + "\n\n#+RESULTS: n\n:results:\n:end:");
+});
+
+test("resultsDrawer and resultsWrap read :results words", () => {
+  assert.ok(resultsDrawer({ results: "replace drawer" }) && resultsDrawer({ results: "RAW" }) && !resultsDrawer({ results: "table" }));
+  assert.equal(resultsWrap({ results: "org" }), "src org");
+  assert.equal(resultsWrap({ results: "org", wrap: "quote" }), "quote");
+  assert.equal(resultsWrap({}), undefined);
 });
