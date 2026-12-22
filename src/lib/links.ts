@@ -26,6 +26,65 @@ export function linkAbbrevs(text: string): Map<string, string> {
   return m;
 }
 
+/** `#+MACRO: name template` definitions of TEXT by lowercase name (#1617): first wins, src/example blocks are code, `(eval …)` and `results` ignored. Mirrors `macros::parse_macros`. */
+export function macroDefs(text: string): Map<string, string> {
+  const m = new Map<string, string>();
+  let code = false;
+  for (const l of text.split("\n")) {
+    const t = l.trimStart().toLowerCase();
+    if (code || t.startsWith("#+begin_src") || t.startsWith("#+begin_example")) {
+      code = !(code && (t.startsWith("#+end_src") || t.startsWith("#+end_example")));
+      continue;
+    }
+    const d = /^\s*#\+macro:[ \t]+([\w-]+)(?:[ \t]+(.*?))?\s*$/i.exec(l);
+    const name = d?.[1].toLowerCase(), tpl = d?.[2] ?? "";
+    if (name && name !== "results" && !tpl.startsWith("(eval") && !m.has(name)) m.set(name, tpl);
+  }
+  return m;
+}
+
+const CALL = /\{\{\{([A-Za-z][\w-]*)(?:\((.*?)\))?\}\}\}/g;
+const SPAN = /(?:^|[\s({'"])(=[^\s=~](?:.*?\S)?=|~[^\s=~](?:.*?\S)?~)/g;
+type Hit = { from: number; to: number; text: string };
+/** Line L with its calls of DEFS expanded, results again up to depth 3; calls in `=…=` / `~…~` spans and unknown names
+ *  stay. HITS gets each expanded call's range in L and its expansion. */
+function macroLine(l: string, defs: Map<string, string>, depth: number, hits?: Hit[]): string {
+  const spans = [...l.matchAll(SPAN)].map((m) => { const a = m.index! + m[0].length - m[1].length; return [a, a + m[1].length]; });
+  return l.replace(CALL, (all, name: string, a: string | undefined, at: number) => {
+    const tpl = defs.get(name.toLowerCase()), end = at + all.length;
+    if (tpl == null || spans.some(([x, y]) => x < end && y > at && (x < at || y > end))) return all;
+    const args = a == null ? [] : a.split(/(?<!\\),/).map((s) => s.replace(/\\,/g, ",").trimStart());
+    const r = tpl.replace(/\$([1-9])/g, (_, d) => args[+d - 1] ?? "");
+    const x = depth < 3 ? macroLine(r, defs, depth + 1) : r;
+    hits?.push({ from: at, to: end, text: x });
+    return x;
+  });
+}
+
+/** The `{{{name(args)}}}` calls of TEXT with their expansion (#1617), skipping blocks other than quote (an unclosed one
+ *  runs to the end) and `#`, `#+…`, `:` lines. Mirrors `macros::expand`. */
+export function macroSpans(text: string): Hit[] {
+  const out: Hit[] = [];
+  if (!text.includes("{{{")) return out;
+  const defs = macroDefs(text);
+  if (!defs.size) return out;
+  const ls = text.split("\n"), low = (k: number) => ls[k].trim().toLowerCase();
+  for (let i = 0, at = 0; i < ls.length; at += ls[i].length + 1, i++) {
+    const t = low(i), kind = /^#\+begin_(\w*)/.exec(t)?.[1];
+    if (kind != null && kind !== "quote") {
+      let j = i; // the end line, else the last one
+      while (j < ls.length - 1 && low(++j) !== `#+end_${kind}`);
+      for (; i < j; i++) at += ls[i].length + 1; // the loop step passes line J
+      continue;
+    }
+    if (t === "#" || t.startsWith("#+") || t.startsWith("# ") || t === ":" || t.startsWith(": ") || !ls[i].includes("{{{")) continue;
+    const hits: Hit[] = [];
+    macroLine(ls[i], defs, 1, hits);
+    for (const h of hits) out.push({ from: at + h.from, to: at + h.to, text: h.text });
+  }
+  return out;
+}
+
 /** TARGET `name:tag` with an abbreviation: `%s` in the template becomes the tag, `%h` its URL-encoding, none: the tag is appended. Expanded once. */
 export function expandLink(target: string, abbrevs: Map<string, string>): string {
   const i = target.indexOf(":"), tpl = i > 0 ? abbrevs.get(target.slice(0, i)) : undefined;

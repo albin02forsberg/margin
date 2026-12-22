@@ -211,6 +211,19 @@ npm ci && npm run build
 rsync -a dist/ deploy@harbor:/srv/app/
 `);
 
+  // #1617: `#+MACRO:` definitions and calls, shown expanded off the cursor line.
+  write(join(notes, "macros.org"), `
+#+title: Harbor release notes
+#+MACRO: version 2.4
+#+MACRO: issue issue #$1
+#+MACRO: owner $1 (on call: $2)
+
+* Harbor {{{version}}}
+- Berth booking no longer double-books a slot ({{{issue(412)}}}).
+- Manifests import from CSV ({{{issue(398)}}}).
+- Release owner: {{{owner(Mia, Sam)}}}
+`);
+
   // #1378: the `activity_calendar`: a meeting today, a fixed block in the day plan.
   const ymd = iso(new Date()).replaceAll("-", "");
   write(join(root, "work.ics"), `BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:demo1\nDTSTART:${ymd}T150000\nDTEND:${ymd}T160000\nSUMMARY:Harbor sprint review\nEND:VEVENT\nEND:VCALENDAR\n`);
@@ -408,6 +421,14 @@ async function pngs() {
     await browser.keys(Key.Escape);
     await find(".cm-transclude", "rsync");
     await shot("include");
+    await open("Orchard platform", "orchard.org");
+  }
+
+  if (want("macros")) { // #1617: {{{name(args)}}} calls show their expansion
+    await open("Harbor release notes", "macros.org");
+    await browser.keys(Key.Escape);
+    await browser.keys("}"); // cursor off the title line, so it renders
+    await shot("macros");
     await open("Orchard platform", "orchard.org");
   }
 

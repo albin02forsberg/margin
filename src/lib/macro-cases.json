@@ -1,0 +1,17 @@
+[
+  { "name": "plain", "text": "#+MACRO: hi Hello there\n{{{hi}}}!\n", "out": "#+MACRO: hi Hello there\nHello there!\n" },
+  { "name": "args", "text": "#+MACRO: kbd @@html:<kbd>$1</kbd>@@ and $2\nPress {{{kbd(C-c, x)}}}.\n", "out": "#+MACRO: kbd @@html:<kbd>$1</kbd>@@ and $2\nPress @@html:<kbd>C-c</kbd>@@ and x.\n" },
+  { "name": "escaped comma", "text": "#+MACRO: q \"$1\" ($2)\n{{{q(a\\, b,c)}}}\n", "out": "#+MACRO: q \"$1\" ($2)\n\"a, b\" (c)\n" },
+  { "name": "missing arg", "text": "#+MACRO: two [$1|$2]\n{{{two(x)}}} {{{two}}}\n", "out": "#+MACRO: two [$1|$2]\n[x|] [|]\n" },
+  { "name": "case-insensitive name, first wins", "text": "#+MACRO: Name first\n#+MACRO: name second\n{{{NAME}}}\n", "out": "#+MACRO: Name first\n#+MACRO: name second\nfirst\n" },
+  { "name": "nested", "text": "#+MACRO: a <{{{b($1)}}}>\n#+MACRO: b [$1]\n{{{a(x)}}}\n", "out": "#+MACRO: a <{{{b($1)}}}>\n#+MACRO: b [$1]\n<[x]>\n" },
+  { "name": "self reference stops at depth 3", "text": "#+MACRO: a x{{{a}}}\n{{{a}}}\n", "out": "#+MACRO: a x{{{a}}}\nxxx{{{a}}}\n" },
+  { "name": "unknown stays", "text": "#+MACRO: a A\n{{{nope(1)}}} {{{a}}}\n", "out": "#+MACRO: a A\n{{{nope(1)}}} A\n" },
+  { "name": "babel results stay", "text": "#+MACRO: results no\nsrc_sh{echo a, b} {{{results(=a\\, b=)}}}\n", "out": "#+MACRO: results no\nsrc_sh{echo a, b} {{{results(=a\\, b=)}}}\n" },
+  { "name": "verbatim and code spans stay", "text": "#+MACRO: a A\n=x {{{a}}}= ~{{{a}}}~ {{{a}}} {{{a(=v=)}}}\n", "out": "#+MACRO: a A\n=x {{{a}}}= ~{{{a}}}~ A A\n" },
+  { "name": "blocks and comment lines stay", "text": "#+MACRO: a A\n#+begin_src sh\necho {{{a}}}\n#+end_src\n# {{{a}}}\n: {{{a}}}\n#+caption: {{{a}}}\n#+begin_quote\n{{{a}}}\n#+end_quote\n", "out": "#+MACRO: a A\n#+begin_src sh\necho {{{a}}}\n#+end_src\n# {{{a}}}\n: {{{a}}}\n#+caption: {{{a}}}\n#+begin_quote\nA\n#+end_quote\n" },
+  { "name": "unclosed block runs to the end", "text": "#+MACRO: a A\n{{{a}}}\n#+begin_example\n{{{a}}}\n", "out": "#+MACRO: a A\nA\n#+begin_example\n{{{a}}}\n" },
+  { "name": "definition in a code block", "text": "#+begin_src org\n#+MACRO: a A\n#+end_src\n{{{a}}}\n", "out": "#+begin_src org\n#+MACRO: a A\n#+end_src\n{{{a}}}\n" },
+  { "name": "eval template ignored", "text": "#+MACRO: e (eval (+ 1 2))\n{{{e}}}\n", "out": "#+MACRO: e (eval (+ 1 2))\n{{{e}}}\n" },
+  { "name": "no newline at end", "text": "#+MACRO: a A\n* {{{a}}} heading", "out": "#+MACRO: a A\n* A heading" }
+]
