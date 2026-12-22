@@ -797,7 +797,7 @@ Vim keys everywhere. `:set number` / `:set relativenumber` (`nu` / `rnu`) show l
 Dates accept `today`, `tomorrow`, `fri`, `+3d`, `-1w`, `12-24`,
 `2026-12-24 14:00`, and words: `in 3 days` / `in 2 weeks`, `next fri` (the
 Friday after the coming one), `next week` (its first day, per `week_start`),
-`next month` (the 1st), `eow` / `end of week`, `eom` / `end of month`, month
+`next month` (the 1st), `this fri` (the coming one), `next year` (Jan 1), `eow` / `end of week`, `eom` / `end of month`, `eoy` / `end of year`, org's `+2tue` (the 2nd Tuesday from today) and `-wed` (the last one), month
 names (`jun 5`, `5 june 2027`; without a year the next one, or the last one in
 past prompts) and 12-hour times (`3pm`, `fri 3:30 pm`, `9am-10:30am`, `noon`); the input
 shows what it understood. A repeater after the

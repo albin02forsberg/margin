@@ -2543,6 +2543,14 @@ fn read_date_ws(input: &str, today: NaiveDate, ws: Weekday) -> Option<When> {
                 _ => today.checked_sub_months(Months::new(n * 12))?,
             }
         }
+    } else if let Some(c) = Regex::new(r"^([+-])(\d*)([a-z]+)$").unwrap().captures(first).filter(|c| weekday(&c[3]).is_some()) {
+        // org's "+2tue" (the 2nd Tuesday from today), "-wed" (the last Wednesday before today)
+        let (wd, n) = (weekday(&c[3])?, c[2].parse::<i64>().unwrap_or(1).max(1));
+        if &c[1] == "+" {
+            coming(today, wd) + Duration::weeks(n - 1)
+        } else {
+            today - Duration::days((today.weekday().num_days_from_monday() as i64 - wd.num_days_from_monday() as i64 - 1).rem_euclid(7) + 1) - Duration::weeks(n - 1)
+        }
     } else if let Some(wd) = weekday(first) {
         coming(today, wd)
     } else if let Ok(d) = first.parse::<NaiveDate>() {
@@ -2557,9 +2565,12 @@ fn read_date_ws(input: &str, today: NaiveDate, ws: Weekday) -> Option<When> {
     Some((date, time, rep, warn))
 }
 
-/// "mon".."sun" (or any word starting with one, as `read_date` always took).
+/// "mon".."sun" (or a word of letters starting with one, as `read_date` always took; "mon+1" is no weekday).
 fn weekday(w: &str) -> Option<Weekday> {
     let i = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"].iter().position(|d| w.starts_with(d))?;
+    if !w.bytes().all(|b| b.is_ascii_alphabetic()) {
+        return None;
+    }
     Weekday::try_from(i as u8).ok()
 }
 
@@ -2569,7 +2580,7 @@ fn coming(today: NaiveDate, wd: Weekday) -> NaiveDate {
 }
 
 /// Leading words rewritten to what `read_date` reads, the rest kept: "in N day(s)|week(s)|
-/// month(s)|year(s)" -> "+N<unit>"; "next <weekday>" (the coming one + 7 days), "next week" (its first
+/// month(s)|year(s)" -> "+N<unit>"; "next <weekday>" (the coming one + 7 days), "this <weekday>" (the coming one), "next year" (Jan 1), "eoy"/"end of year" (Dec 31), "next week" (its first
 /// day), "next month" (the 1st), "eow"/"end of week", "eom"/"end of month", "jun 5"/"5 june 2027"
 /// (no year: the next one on or after today) -> an ISO date. "3 pm" is joined to "3pm" anywhere.
 fn date_words(input: &str, today: NaiveDate, ws: Weekday) -> String {
@@ -2601,6 +2612,10 @@ fn date_words(input: &str, today: NaiveDate, ws: Weekday) -> String {
                     None => return words.join(" "),
                 }
             }
+            ["next", "year", ..] => (format!("{}-01-01", today.year() + 1), 2),
+            ["eoy", ..] => (format!("{}-12-31", today.year()), 1),
+            ["end", "of", "year", ..] => (format!("{}-12-31", today.year()), 3),
+            ["this", d, ..] if weekday(d).is_some() => (coming(today, weekday(d).unwrap()).to_string(), 2),
             ["next", "week", ..] => ((week + Duration::days(7)).to_string(), 2),
             ["next", "month", ..] => (month.to_string(), 2),
             ["next", d, ..] if weekday(d).is_some() => ((coming(today, weekday(d).unwrap()) + Duration::days(7)).to_string(), 2),
@@ -2644,7 +2659,7 @@ fn month_day(w: &[&str]) -> Option<(u32, u32, Option<i32>, usize)> {
 /// one on or before today, `yesterday` works, and a future date is rejected.
 pub fn read_past_date(input: &str, today: NaiveDate) -> Option<When> {
     let first = input.split_whitespace().next().unwrap_or("").to_lowercase();
-    if ["next", "in", "eow", "eom", "end"].contains(&first.as_str()) {
+    if ["next", "this", "in", "eow", "eom", "eoy", "end"].contains(&first.as_str()) {
         return None; // future words
     }
     let lower = input.to_lowercase();
@@ -4018,9 +4033,23 @@ mod tests {
         // Time, repeater and warning still follow.
         assert_eq!(read_date_ws("next fri 14:00 +1w -2d", t, Weekday::Mon), Some((d("2026-10-16"), Some("14:00".into()), Some("+1w".into()), Some("-2d".into()))));
         assert_eq!(read_date_ws("in 3 days 9:00", t, Weekday::Mon).unwrap().1.as_deref(), Some("09:00"));
-        for bad in ["next", "next foo", "in 3", "in three days", "in 3 fortnights", "end of", "end of year", "eom x", "next fri foo"] {
+        for bad in ["next", "next foo", "in 3", "in three days", "in 3 fortnights", "end of", "eom x", "this", "this foo", "eoy x", "mon+1", "fri-3", "+2foo", "next fri-1", "next fri foo"] {
             assert_eq!(r(bad), None, "{bad}");
         }
+        assert_eq!(r("this fri"), Some(d("2026-10-09")));
+        assert_eq!(r("this mon 9:00"), Some(d("2026-10-05")));
+        assert_eq!(r("next year"), Some(d("2027-01-01")));
+        assert_eq!(r("eoy"), Some(d("2026-12-31")));
+        assert_eq!(r("End of Year"), Some(d("2026-12-31")));
+        // org's "+2tue" / "-wed": the n-th such day from today / the last one before it.
+        assert_eq!(r("+tue"), Some(d("2026-10-06")));
+        assert_eq!(r("+2tue"), Some(d("2026-10-13")));
+        assert_eq!(r("+1fri"), Some(d("2026-10-09")));
+        assert_eq!(r("-wed"), Some(d("2026-09-30")));
+        assert_eq!(r("-2fri"), Some(d("2026-09-18")));
+        assert_eq!(r("-fri"), Some(d("2026-09-25"))); // a week back when today is that day
+        assert_eq!(r("+2d"), Some(d("2026-10-04")));
+        assert_eq!(r("friday"), Some(d("2026-10-09")));
         // A bare "month" keeps its old reading (it starts with "mon").
         assert_eq!(r("month"), r("mon"));
         assert_eq!(read_date("next fri", t).unwrap().0, d("2026-10-16"));
@@ -4075,7 +4104,8 @@ mod tests {
         assert_eq!(read_past_date("2026-10-05", t).unwrap().0, t);
         assert_eq!(read_past_date("2026-10-06", t), None);
         assert_eq!(read_past_date("tomorrow", t), None);
-        for future in ["next fri", "in 3 days", "eow", "eom", "end of month", "next week"] {
+        assert_eq!(read_past_date("-wed", t).unwrap().0, d("2026-09-30"));
+        for future in ["next fri", "in 3 days", "eow", "eom", "end of month", "next week", "this fri", "eoy", "next year", "end of year", "+2tue"] {
             assert_eq!(read_past_date(future, t), None, "{future}");
         }
         // A month and day without a year is the latest one on or before today, in both orders.
