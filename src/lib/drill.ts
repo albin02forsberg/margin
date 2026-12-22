@@ -27,3 +27,35 @@ export function grade(card: Pick<Card, "interval" | "ease">, g: Grade, today: st
 
 /** The `org_edit` "prop" value that stores a schedule in the card's drawer. */
 export const propValue = (s: { due: string; interval: number; ease: number }) => `DRILL_DUE ${s.due}\nDRILL_INTERVAL ${s.interval}\nDRILL_EASE ${s.ease}`;
+
+/** A cloze card's body: plain text and hidden spans. */
+export type Cloze = (string | { answer: string; hint: string | null })[];
+// `~code~`/`=verbatim=` (kept as is) or `{{answer}}`, `{{answer::hint}}`, Anki's `{{c1::answer::hint}}`; never three braces (macros, `{{{results()}}}`).
+const CLOZE = /(?<![^\s('"{-])([~=])\S(?:[^\n]*?\S)?\1(?=[\s.,;:!?'")}\]-]|$)|(?<!\{)\{\{(?!\{)(?:c\d*::)?([^{}\n]+?)(?:::([^{}\n]+?))?\}\}(?!\})/g;
+
+/** BODY split into text and `{{…}}` cloze spans (outside src/example blocks and code), or null when it has none. */
+export function cloze(body: string): Cloze | null {
+  const out: Cloze = [];
+  let block = false, found = false;
+  const text = (s: string) => {
+    if (s) typeof out[out.length - 1] === "string" ? (out[out.length - 1] += s) : out.push(s);
+  };
+  for (const line of body.split(/(?<=\n)/)) {
+    if (/^\s*#\+begin_(src|example)\b/i.test(line)) block = true;
+    if (block) {
+      text(line);
+      if (/^\s*#\+end_(src|example)\b/i.test(line)) block = false;
+      continue;
+    }
+    let at = 0;
+    for (const m of line.matchAll(CLOZE)) {
+      if (!m[2]) continue; // a code span
+      text(line.slice(at, m.index));
+      out.push({ answer: m[2], hint: m[3] ?? null });
+      at = m.index + m[0].length;
+      found = true;
+    }
+    text(line.slice(at));
+  }
+  return found ? out : null;
+}

@@ -1,7 +1,7 @@
 <script lang="ts">
   // Flashcard review: the question, Space/Enter reveals the answer, 1-4 grades it; "again" comes back at the end.
   import { tick } from "svelte";
-  import type { Card, Grade } from "./drill";
+  import { cloze, type Card, type Grade } from "./drill";
 
   const labels = ["Again", "Hard", "Good", "Easy"];
   let active = $state(false);
@@ -13,6 +13,8 @@
   let busy = false; // a grade is being saved
   let onGrade: (c: Card, g: Grade) => Promise<boolean> = async () => true;
   let closed: (n: number) => void = () => {};
+
+  const parts = $derived(queue[0] ? cloze(queue[0].body) : null); // a cloze card: the body blanked, then revealed
 
   export const isOpen = () => active;
 
@@ -57,8 +59,12 @@
   <div class="dialog" bind:this={box} onkeydown={key} role="dialog" aria-label="Flashcard review" tabindex="-1">
     <h2>Review · {queue.length} left</h2>
     <div class="q">{queue[0].title}</div>
-    {#if shown}
+    {#if parts}
+      <div class="a">{#each parts as p}{#if typeof p === "string"}{p}{:else if shown}<mark>{p.answer}</mark>{:else}<span class="gap">[{p.hint ?? "..."}]</span>{/if}{/each}</div>
+    {:else if shown}
       <div class="a">{queue[0].body}</div>
+    {/if}
+    {#if shown}
       <footer>
         {#each labels as l, i}
           <button type="button" onclick={() => rate((i + 1) as Grade)}><kbd>{i + 1}</kbd> {l}</button>
@@ -80,6 +86,8 @@
   h2 { margin: 0 0 var(--s3); font-size: var(--fs-md); color: var(--dim); font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; }
   .q { font-size: var(--fs-lg, 1.2em); font-weight: 600; }
   .a { margin-top: var(--s3); padding-top: var(--s3); border-top: 1px solid var(--border); white-space: pre-wrap; font-family: var(--mono); max-height: 50vh; overflow: auto; }
+  mark { background: var(--accent); color: var(--bg); border-radius: 3px; padding: 0 2px; }
+  .gap { color: var(--accent); font-weight: 600; }
   footer { display: flex; gap: var(--s2); align-items: center; margin-top: 18px; }
   footer span { flex: 1; color: var(--dim); font-size: var(--fs-xs); }
   footer button { background: var(--bg); border: 1px solid var(--border); color: var(--fg); border-radius: var(--radius); padding: 7px 14px; font: var(--fs-md) var(--sans); cursor: pointer; }

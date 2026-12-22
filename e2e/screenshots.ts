@@ -224,6 +224,14 @@ rsync -a dist/ deploy@harbor:/srv/app/
 - Release owner: {{{owner(Mia, Sam)}}}
 `);
 
+  // #1650: a cloze flashcard, its `{{…}}` spans blanked on the question side.
+  write(join(notes, "cards.org"), `
+#+title: Harbor cards
+
+* Berths :drill:
+A vessel gets one {{berth::slot}} per visit and files a {{manifest}} before it docks.
+`);
+
   // #1378: the `activity_calendar`: a meeting today, a fixed block in the day plan.
   const ymd = iso(new Date()).replaceAll("-", "");
   write(join(root, "work.ics"), `BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:demo1\nDTSTART:${ymd}T150000\nDTEND:${ymd}T160000\nSUMMARY:Harbor sprint review\nEND:VEVENT\nEND:VCALENDAR\n`);
@@ -430,6 +438,14 @@ async function pngs() {
     await browser.keys("}"); // cursor off the title line, so it renders
     await shot("macros");
     await open("Orchard platform", "orchard.org");
+  }
+
+  if (want("drill-cloze")) { // #1650: the question face of a cloze card
+    await command("Flashcards: review due");
+    await find(".dialog .a", "[slot]");
+    await shot("drill-cloze");
+    await browser.keys(Key.Escape);
+    await pause();
   }
 
   if (want("citations")) { // #1335: author-year chips, an unknown key flagged, `@` completion inside [cite:…]
