@@ -8,7 +8,7 @@ import {
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { searchKeymap, highlightSelectionMatches } from "@codemirror/search";
 import { acceptCompletion, autocompletion, closeCompletion, completionStatus, moveCompletionSelection, startCompletion, type CompletionContext, type CompletionResult } from "@codemirror/autocomplete";
-import { codeFolding, foldService, foldAll, unfoldAll, toggleFold, foldedRanges, foldEffect, LanguageDescription, type Language } from "@codemirror/language";
+import { indentUnit, codeFolding, foldService, foldAll, unfoldAll, toggleFold, foldedRanges, foldEffect, LanguageDescription, type Language } from "@codemirror/language";
 import { languages } from "@codemirror/language-data";
 import { highlightTree, classHighlighter } from "@lezer/highlight";
 import { vim, Vim, getCM, CodeMirror as CM5 } from "@replit/codemirror-vim";
@@ -34,6 +34,7 @@ import { bibEditMatters, bibLine, bibliography, chip, citeAt, citeQuery, cites, 
 import { mentions, radio, radioEditMatters, type Radio } from "./radio";
 import { diagrams } from "./diagram";
 import { inlineForms } from "./babel";
+import { address, copyLines, moveLines, shiftLines, type LineEdit } from "./exlines";
 export { directive as transcludeLine } from "./transclude";
 import { block, expandSnippet, snippetAt, snippetPrompts, type Snippet } from "./snippet";
 export type { Snippet } from "./snippet";
@@ -85,7 +86,7 @@ async function askAll(text: string): Promise<Record<string, string> | null> {
   return answers;
 }
 
-type ExP = { args?: string[]; argString?: string };
+type ExP = { args?: string[]; argString?: string; line?: number; lineEnd?: number; commandName?: string };
 /** An ex command's `!` and the rest of its argument (`:e! name` → [true, "name"]). */
 const bang = (p: ExP): [boolean, string] => { const s = (p.argString ?? "").trim(); return [s.startsWith("!"), s.replace(/^!\s*/, "")]; };
 Vim.defineEx("write", "w", () => hooks.save());
@@ -206,6 +207,45 @@ function say(cm: { openNotification?: (n: Node, o: object) => unknown }, msg: st
   el.style.whiteSpace = "pre";
   cm.openNotification?.(el, { bottom: true, duration: 5000 });
 }
+// `:m` / `:t` / `:co` / `:>` / `:<` (#1645): move, copy and shift the range's lines (default: the cursor line), one transaction each.
+/** The 0-based line range an ex command works on (`:3,5m0`; none: the cursor line; `:0` is line -1). */
+function exRange(cm: any, p: ExP): [number, number] {
+  const last = cm.cm6.state.doc.lines - 1, c = (n: number) => Math.max(0, Math.min(last, n));
+  const a = c(p.line ?? cm.getCursor().line), b = c(p.lineEnd ?? p.line ?? cm.getCursor().line);
+  return [Math.min(a, b), Math.max(a, b)];
+}
+/** Dispatch EDIT, then put the cursor on its last line's first non-blank. */
+function exApply(v: EditorView, e: LineEdit) {
+  v.dispatch({ changes: { from: e.from, to: e.to, insert: e.insert } });
+  const l = v.state.doc.line(e.cursor + 1);
+  v.dispatch({ selection: { anchor: l.from + /^\s*/.exec(l.text)![0].length }, scrollIntoView: true });
+}
+const exLines = (v: EditorView) => v.state.doc.toString().split("\n");
+/** The destination line number of `:m ADDR` / `:t ADDR` (0 = above line 1), or null. */
+const exDest = (cm: any, p: ExP): number | null => {
+  const arg = (p.commandName ?? "").replace(/^[a-z]*/i, "") + (p.argString ?? "");
+  return address(arg, cm.getCursor().line + 1, cm.cm6.state.doc.lines, (m) => { const mk = cm.state.vim.marks[m]?.find(); return mk && mk.line + 1; });
+};
+// A bare range (`:5`, `:$`, `:'a`) reaches "move" with no command name: that is vim's go-to-line, kept here.
+Vim.defineEx("move", "m", (cm: any, p: ExP) => {
+  if (!p.commandName) { for (const k of `${Math.max(1, (p.line ?? 0) + 1)}G`) Vim.handleKey(cm, k, "mapping"); return; }
+  const [a, b] = exRange(cm, p), d = exDest(cm, p);
+  if (d == null) return say(cm, "Invalid address");
+  const e = moveLines(exLines(cm.cm6), a, b, d);
+  typeof e === "string" ? say(cm, e) : exApply(cm.cm6, e);
+});
+for (const [name, alias] of [["copy", "co"], ["t", "t"]]) Vim.defineEx(name, alias, (cm: any, p: ExP) => {
+  const [a, b] = exRange(cm, p), d = exDest(cm, p);
+  if (d == null) return say(cm, "Invalid address");
+  exApply(cm.cm6, copyLines(exLines(cm.cm6), a, b, d));
+});
+// `:>>` arrives as command ">" with argString ">": the shift count is 1 + the extra signs.
+for (const [name, dir] of [[">", 1], ["<", -1]] as const) Vim.defineEx(name, name, (cm: any, p: ExP) => {
+  const v: EditorView = cm.cm6, [a, b] = exRange(cm, p), n = 1 + (p.argString ?? "").split(name).length - 1;
+  const out = shiftLines(exLines(v), a, b, dir, n, v.state.facet(indentUnit));
+  const from = v.state.doc.line(a + 1).from, to = v.state.doc.line(b + 1).to;
+  v.dispatch({ changes: { from, to, insert: out.slice(a, b + 1).join("\n") }, selection: { anchor: from } });
+});
 // `vim_init` (#1209): ex commands run like a vimrc on the first editor. A re-run first unmaps the previous run's
 // mappings (never mapclear: that drops gf/gt and the other app mappings too).
 for (const [name, alias, ctx] of [["nunmap", "nun", "normal"], ["iunmap", "iu", "insert"], ["vunmap", "vu", "visual"]] as const)
