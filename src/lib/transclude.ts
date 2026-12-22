@@ -2,7 +2,7 @@
 // dimmed under the line, as a block widget, so line numbers and vim motions are untouched. The file keeps only
 // the directive. The backend (`transclude_text`) resolves the link and expands nested transclusions; `#+INCLUDE:` lines
 // show a file's text the same way (`include_text`).
-import { StateEffect, StateField, type EditorState, type Extension, type Range } from "@codemirror/state";
+import { StateEffect, StateField, type EditorState, type Extension, type Text, type Range } from "@codemirror/state";
 import { Decoration, EditorView, ViewPlugin, WidgetType, type DecorationSet } from "@codemirror/view";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -33,7 +33,7 @@ let listening = false;
 class Block extends WidgetType {
   link: string; res: Res | undefined; follow: (t: string) => void;
   constructor(link: string, res: Res | undefined, follow: (t: string) => void) { super(); this.link = link; this.res = res; this.follow = follow; }
-  eq(o: Block) { return o.link === this.link && JSON.stringify(o.res) === JSON.stringify(this.res); }
+  eq(o: Block) { return o.link === this.link && (o.res === this.res || JSON.stringify(o.res) === JSON.stringify(this.res)); }
   toDOM() {
     const d = document.createElement("div"), r = this.res;
     d.className = `cm-transclude${r && "error" in r ? " cm-transclude-missing" : ""}`;
@@ -50,17 +50,25 @@ const BEGIN = /^\s*#\+begin_/i, END = /^\s*#\+end_/i;
 /** Per line: true when it is outside any `#+begin_`/`#+end_` block (export leaves directives inside blocks literal; an unclosed block runs to the end). */
 export const outsideBlocks = (lines: string[]) => { let b = false; return lines.map((l) => (BEGIN.test(l) ? ((b = true), false) : END.test(l) ? ((b = false), false) : !b)); };
 
-/** The `#+TRANSCLUDE:` (`inc` false) and `#+INCLUDE:` (`inc` true; LINK is the file) lines of S. */
-const targets = (s: EditorState) => {
-  const out: { to: number; link: string; props: string; inc: boolean }[] = [];
-  const ok = outsideBlocks(s.doc.toJSON());
+type Target = { to: number; link: string; props: string; inc: boolean };
+const targetCache = new WeakMap<Text, Target[]>();
+/** The `#+TRANSCLUDE:` (`inc` false) and `#+INCLUDE:` (`inc` true; LINK is the file) lines of S outside blocks (as `outsideBlocks`), cached per document. */
+export const targets = (s: EditorState): Target[] => {
+  let out = targetCache.get(s.doc);
+  if (out) return out;
+  out = [];
+  let b = false;
   for (let i = 1; i <= s.doc.lines; i++) {
     const l = s.doc.line(i);
-    if (!ok[i - 1] || !l.text.includes("#+")) continue;
+    if (!l.text.includes("#+")) continue; // block markers and directives all contain it
+    if (BEGIN.test(l.text)) { b = true; continue; }
+    if (END.test(l.text)) { b = false; continue; }
+    if (b) continue;
     const link = transcludeTarget(l.text), file = link ? null : includeFile(l.text);
     if (link) out.push({ to: l.to, link, props: transcludeProps(l.text), inc: false });
     else if (file) out.push({ to: l.to, link: `file:${file}`, props: includeProps(l.text), inc: true });
   }
+  targetCache.set(s.doc, out);
   return out;
 };
 

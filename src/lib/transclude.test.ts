@@ -1,6 +1,7 @@
+import { EditorState } from "@codemirror/state";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { directive, includeFile, includeProps, transcludeProps, outsideBlocks, transcludeTarget } from "./transclude.ts";
+import { directive, includeFile, includeProps, transcludeProps, outsideBlocks, targets, transcludeTarget } from "./transclude.ts";
 
 test("transcludeTarget reads the #+TRANSCLUDE: link, any case, with or without a description", () => {
   assert.equal(transcludeTarget("#+TRANSCLUDE: [[file:x.org::*Agenda]]"), "file:x.org::*Agenda");
@@ -33,4 +34,13 @@ test("outsideBlocks skips lines inside #+begin_/#+end_ blocks (as export does); 
   assert.deepEqual(outsideBlocks([t, "#+BEGIN_SRC org", t, "#+end_src", t]), [true, false, false, false, true]);
   assert.deepEqual(outsideBlocks(["#+begin_example", t, "#+END_EXAMPLE", "#+begin_quote", t]), [false, false, false, false, false]);
   assert.deepEqual(outsideBlocks([t]), [true]);
+});
+
+test("targets matches outsideBlocks semantics and is cached per document", () => {
+  const t = "#+TRANSCLUDE: [[a]]";
+  const st = (doc: string) => EditorState.create({ doc });
+  const s = st([t, "#+BEGIN_SRC org", t, "#+end_src", '#+INCLUDE: "f.org"', "#+begin_quote", t].join("\n"));
+  assert.deepEqual(targets(s).map((x) => [x.link, x.inc]), [["a", false], ["file:f.org", true]]);
+  assert.equal(targets(s), targets(s));
+  assert.deepEqual(targets(st("plain\nnotes")), []);
 });
