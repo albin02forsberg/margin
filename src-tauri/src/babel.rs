@@ -173,6 +173,32 @@ pub fn babel_file(s: tauri::State<crate::App>, note: std::path::PathBuf, rel: St
     file(&notes, &note, &rel)
 }
 
+/// `:results output file`: CONTENT (the block's stdout) replaces `:file REL` (relative to the folder of NOTE, in NOTES),
+/// checked like a tangle target; missing folders are made (inside NOTES only), and a note is refused.
+pub fn write_file(notes: &Path, note: &Path, rel: &str, content: &str) -> Result<(), String> {
+    if Path::new(rel).extension().is_some_and(|e| e.eq_ignore_ascii_case("org")) {
+        return Err(format!(":file {rel} is a note; write the output to another file"));
+    }
+    let p = target(notes, note.parent().ok_or("the note has no folder")?, rel).map_err(|e| format!(":file {e}"))?;
+    if p.is_dir() {
+        return Err(format!(":file {rel} is a folder"));
+    }
+    let err = |e: std::io::Error| format!(":file {rel}: {e}");
+    if let Some(d) = p.parent() {
+        std::fs::create_dir_all(d).map_err(err)?;
+    }
+    crate::config::write_atomic(&p, content).map_err(err)
+}
+
+/// After a successful `:results output file` run: writes its output to the block's `:file`.
+#[tauri::command(async)]
+pub fn babel_write_file(s: tauri::State<crate::App>, note: std::path::PathBuf, rel: String, content: String) -> Result<(), String> {
+    s.check(&note)?;
+    let notes = s.cfg().notes();
+    crate::in_notes(&notes, &note)?;
+    write_file(&notes, &note, &rel, &content)
+}
+
 /// The last `:exports` value in the header arguments ARGS, lowercased ("" when it has none), if any.
 fn exports_arg(args: &str) -> Option<String> {
     let w: Vec<&str> = args.split_whitespace().collect();
@@ -772,6 +798,30 @@ mod tests {
         assert_eq!((f.path, f.exists), (notes.join("sub/img/x.png").to_string_lossy().into_owned(), false));
         std::fs::write(notes.join("sub/x.png"), "").unwrap();
         assert!(file(&notes, &note, "./x.png").unwrap().exists);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn write_file_stays_inside_notes() {
+        let root = std::env::temp_dir().join(format!("margin-wfile-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (notes, outside) = (root.join("notes"), root.join("outside"));
+        std::fs::create_dir_all(notes.join("sub/dir")).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("f.txt"), "keep").unwrap();
+        std::os::unix::fs::symlink(&outside, notes.join("sub/out")).unwrap();
+        std::os::unix::fs::symlink(outside.join("f.txt"), notes.join("sub/link.txt")).unwrap();
+        let note = notes.join("sub/n.org");
+        for bad in ["../x.txt", "/tmp/x.txt", "out/x.txt", "out/new/x.txt", "link.txt", "", "n.org", "a/../../x"] {
+            let e = write_file(&notes, &note, bad, "x").unwrap_err();
+            assert!(e.starts_with(":file") && !e.contains("tangle"), "{bad}: {e}");
+        }
+        assert!(write_file(&notes, &note, "dir", "x").unwrap_err().contains("folder"));
+        assert_eq!(std::fs::read_to_string(outside.join("f.txt")).unwrap(), "keep");
+        assert!(!outside.join("new").exists());
+        write_file(&notes, &note, "a/b/x.txt", "one\n").unwrap();
+        write_file(&notes, &note, "a/b/x.txt", "two\n").unwrap();
+        assert_eq!(std::fs::read_to_string(notes.join("sub/a/b/x.txt")).unwrap(), "two\n");
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

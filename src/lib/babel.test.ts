@@ -656,8 +656,12 @@ test("runOrder lists the blocks a batch runs in order, skipping mermaid and :wra
 test(":results file: fileTarget joins :output-dir and :file, relative to the note's folder; others are refused", () => {
   const f = (a: string) => fileTarget(headerArgs(`#+begin_src sh ${a}`));
   assert.equal(f(":file x.png"), null, ":file alone does nothing special");
-  assert.equal(f(":results output file :file x.png"), null, "output file is not a link to code-made files");
-  assert.equal(resultsFile(headerArgs("#+begin_src sh :results silent file")), true);
+  assert.equal(f(":results output file :file out/x.txt"), "out/x.txt", "output file: stdout goes to the same target");
+  assert.equal(resultsFile(headerArgs("#+begin_src sh :results silent file")), "file");
+  assert.equal(resultsFile(headerArgs("#+begin_src sh :results file output")), "output");
+  assert.equal(resultsFile(headerArgs("#+begin_src sh :results output")), "");
+  assert.match((f(":results output file") as { error: string }).error, /output goes to/);
+  assert.equal(f(":results output file :file ../x.txt") !== null && typeof f(":results output file :file ../x.txt"), "object");
   assert.equal(f(":results file :file x.png"), "x.png");
   assert.equal(f(":results file :file ./img/x.png"), "img/x.png");
   assert.equal(f(":results file :output-dir img/ :file x.png"), "img/x.png");
