@@ -1513,6 +1513,9 @@ describe("Journal, archive and move", () => {
     tomorrow.setDate(tomorrow.getDate() + 1);
     const graded = drill.replace("France? :drill:\n", `France? :drill:\n:PROPERTIES:\n:DRILL_DUE: ${isoDay(tomorrow)}\n:DRILL_INTERVAL: 1\n:DRILL_EASE: 2.5\n:END:\n`);
     await fileMatches(f("drill.org"), (s) => s === graded, "grade not written to the drawer");
+    await find(".dialog", "1 card reviewed");
+    await find(".dialog", "Good 1");
+    await browser.keys(Key.Enter);
     await find(".status .msg", "Reviewed 1 card");
     assert.equal((await texts(".dialog")).length, 0, "not-due card was shown");
     await leader("nu");
