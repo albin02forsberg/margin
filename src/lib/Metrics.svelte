@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { trapTab } from "$lib/focustrap";
   // Journal metrics trend (#721): a sparkline per metric, long days vs the rest, and a day table; read-only.
   import { tick } from "svelte";
   import { hm } from "./clock";
@@ -39,6 +40,7 @@
   }
 
   async function key(e: KeyboardEvent) {
+    trapTab(e, e.currentTarget as HTMLElement);
     e.stopPropagation();
     if (e.key === "Escape") close();
     else if (e.key === "j" || e.key === "ArrowDown") sel = Math.min(sel + 1, rows.length - 1);
@@ -54,7 +56,7 @@
 
 {#if active}
   <div class="backdrop" onmousedown={() => close()} role="presentation"></div>
-  <div class="dialog metrics" bind:this={box} onkeydown={key} role="dialog" aria-label="Journal metrics" tabindex="-1">
+  <div class="dialog metrics" bind:this={box} onkeydown={key} role="dialog" aria-modal="true" aria-label="Journal metrics" tabindex="-1">
     <header>
       <h2>Journal metrics</h2>
       {#each spans as s}<button type="button" class:on={s === span} onclick={() => setSpan(s)}>{s} days</button>{/each}

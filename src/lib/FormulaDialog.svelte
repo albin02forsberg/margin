@@ -3,6 +3,7 @@
 </script>
 
 <script lang="ts">
+  import { trapTab } from "$lib/focustrap";
   // "Table formulas": list, edit and delete the table's #+TBLFM formulas and add new ones
   // by target + function + expression, with a live preview and the error inline.
   import { tick } from "svelte";
@@ -101,6 +102,7 @@
   }
 
   function key(e: KeyboardEvent) {
+    trapTab(e, e.currentTarget as HTMLElement);
     e.stopPropagation();
     if (e.key === "Escape") close(null);
     else if (e.key === "Enter" && !(e.target instanceof HTMLButtonElement) && !(e.target instanceof HTMLSelectElement)) {
@@ -113,7 +115,7 @@
 
 {#if active}
   <div class="backdrop" onmousedown={() => close(null)} role="presentation"></div>
-  <div class="dialog" onkeydown={key} role="dialog" aria-label="Table formulas" tabindex="-1">
+  <div class="dialog" onkeydown={key} role="dialog" aria-modal="true" aria-label="Table formulas" tabindex="-1">
     <h2>Table formulas</h2>
     {#if list.length}
       <ul class="list">

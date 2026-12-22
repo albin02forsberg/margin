@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { trapTab } from "$lib/focustrap";
   // "What's new" modal (#1491): the release notes after an update; read-only, Esc / Enter / click outside closes.
   import { tick } from "svelte";
 
@@ -23,6 +24,7 @@
   }
 
   function key(e: KeyboardEvent) {
+    trapTab(e, e.currentTarget as HTMLElement);
     e.stopPropagation();
     if (e.key === "Escape" || e.key === "Enter") (e.preventDefault(), close());
   }
@@ -30,7 +32,7 @@
 
 {#if active}
   <div class="backdrop" onmousedown={close} role="presentation"></div>
-  <div class="dialog whatsnew" bind:this={box} onkeydown={key} role="dialog" aria-label="What's new" tabindex="-1">
+  <div class="dialog whatsnew" bind:this={box} onkeydown={key} role="dialog" aria-modal="true" aria-label="What's new" tabindex="-1">
     <h2>{title}</h2>
     <pre class="body">{body}</pre>
     <footer>Esc to close</footer>

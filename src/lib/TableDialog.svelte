@@ -3,6 +3,7 @@
 </script>
 
 <script lang="ts">
+  import { trapTab } from "$lib/focustrap";
   // "Insert table" form: pick a size on the grid (or type it) and whether it gets a header row.
   import { tick } from "svelte";
 
@@ -33,6 +34,7 @@
   }
 
   function key(e: KeyboardEvent) {
+    trapTab(e, e.currentTarget as HTMLElement);
     e.stopPropagation();
     if (e.key === "Escape") close(null);
     else if (e.key === "Enter" && !(e.target instanceof HTMLButtonElement)) close(spec);
@@ -45,7 +47,7 @@
 
 {#if active}
   <div class="backdrop" onmousedown={() => close(null)} role="presentation"></div>
-  <div class="dialog" onkeydown={key} role="dialog" aria-label="Insert table" tabindex="-1">
+  <div class="dialog" onkeydown={key} role="dialog" aria-modal="true" aria-label="Insert table" tabindex="-1">
     <h2>Insert table</h2>
     <div class="grid" role="grid" tabindex="-1" onmouseleave={() => (hover = null)}>
       {#each { length: N } as _, r}
