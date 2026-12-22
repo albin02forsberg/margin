@@ -1607,6 +1607,22 @@ the link, `[[work/Meeting]]`, picks that folder's note when several share the na
 name takes the first in sorted order), else stay as
 `[[Wiki links]]`; images and `![[embeds]]` are copied where pasted attachments go.
 
+### Importing tasks
+
+**Tasks: import from todo.txt / Todoist CSV (preview first)…** asks for a `todo.txt` file or a
+Todoist project CSV export (recognized by its `TYPE` and `CONTENT` columns), shows how many tasks it
+holds (done, with dates, with priorities, skipped) and on *Import* writes them to a new note
+`imported/<file name>.org` (a second import gets `<name>-2.org`; nothing is ever overwritten, and the
+source file is only read). Tasks use your first TODO and DONE keyword. From todo.txt: `(A)` / `pri:A`
+becomes `[#A]`, `x 2026-01-02` a done task with `CLOSED:`, the creation date a `:CREATED:` property,
+`due:` a `DEADLINE:`, `t:` a `SCHEDULED:`, `rec:1w` a `.+1w` repeater (`rec:+1w` a strict `+1w`), and
+`+project` / `@context` heading tags. From Todoist: sections become plain headings with their tasks
+below, `INDENT` makes sub-tasks child headings, priority 1/2/3 becomes `[#A]`/`[#B]`/`[#C]`,
+`@labels` tags, a `YYYY-MM-DD` date a `DEADLINE:` (`SCHEDULED:` when the task also has a deadline),
+`every 2 weeks`-style dates a repeater starting today, and descriptions and notes the heading's text.
+Dates and recurrences that don't map (`due:someday`, `every monday`, business days) are kept as a
+`Due:` / `Repeat:` line under the task.
+
 ### Importing highlights
 
 **Notes: import Kindle / Readwise highlights** (`Space n I`) asks for a Kindle

@@ -39,6 +39,8 @@ const config = [`templates = []`, `bibliography_file = "~/refs.bib"`, `activity_
 let vault = "";
 /** A Kindle clippings file outside the notes folder, for the highlights import preview (#1040). */
 let clippings = "";
+/** A todo.txt file outside the notes folder, for the task import preview (#1677). */
+let todotxt = "";
 /** The demo notes folder, for a note a shot adds and removes again. */
 let notesDir = "";
 
@@ -51,6 +53,8 @@ function fixtures({ root, notes, data }: Dirs) {
   clippings = join(root, "My Clippings.txt");
   const clip = (book: string, loc: string, text: string) => `${book}\n- Your Highlight on page 3 | Location ${loc} | Added on Monday, January 6, 2025 9:12:00 PM\n\n${text}\n==========\n`;
   write(clippings, clip("Braiding Sweetgrass (Robin Wall Kimmerer)", "120-122", "All flourishing is mutual.") + clip("Braiding Sweetgrass (Robin Wall Kimmerer)", "410-413", "Paying attention is a form of reciprocity with the living world.") + clip("The Overstory (Richard Powers)", "88-90", "The best time to plant a tree was twenty years ago."));
+  todotxt = join(root, "todo.txt");
+  write(todotxt, "(A) Call the plumber +House @phone due:2025-03-04\nx 2025-02-01 2025-01-20 Renew passport +Travel\nWater the ferns @home t:2025-03-01 rec:1w\n");
   write(join(notes, "templates/notes/project.org"), "#+title: Project\n* Goal: %^{Goal}\n* Next actions\n- %?\n* Log\n");
   write(join(notes, "templates/notes/book.org"), "#+title: Book\n- Author: %^{Author}\n* Highlights\n%?\n");
   write(join(notes, "templates/notes/person.org"), "#+title: Person\n* Context\n%?\n* Last talked\n");
@@ -754,6 +758,13 @@ async function pngs() {
   await browser.keys(Key.Enter);
   await find(".picker label span", "Import 3 highlights");
   await shot("highlights-import");
+  await browser.keys(Key.Escape);
+
+  await command("Tasks: import from todo.txt"); // the preview only: Esc writes nothing
+  await type(todotxt);
+  await browser.keys(Key.Enter);
+  await find(".picker label span", "Import 3 tasks");
+  await shot("task-import");
   await browser.keys(Key.Escape);
 
   await open("Harbor app", "harbor.org");

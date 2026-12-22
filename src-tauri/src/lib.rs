@@ -15,6 +15,7 @@ mod macros;
 mod media;
 mod mcp;
 mod mdimport;
+mod taskimport;
 #[cfg(desktop)]
 mod idle;
 #[cfg(target_os = "linux")]
@@ -694,6 +695,14 @@ fn highlights_import(s: State<App>, path: String, dry: bool, drill: Option<bool>
     let (c, path) = (s.cfg(), config::expand(path.trim()));
     let _lock = note_writes();
     highlights::import(&path, &c.notes(), dry, drill.unwrap_or(false))
+}
+
+/// Import a todo.txt or Todoist CSV file at PATH as a new note `imported/<name>.org` (#1677); DRY only reports.
+#[tauri::command(async)]
+fn task_import(s: State<App>, path: String, dry: bool) -> R<taskimport::Summary> {
+    let (c, path) = (s.cfg(), config::expand(path.trim()));
+    let _lock = note_writes();
+    taskimport::import(&path, &c.notes(), &c.todo_keywords, &c.done_keywords, chrono::Local::now().date_naive(), dry)
 }
 
 /// Files under ROOT, skipping `.trash`.
@@ -4350,7 +4359,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             watcher::gnome_extension, watcher::screen_recording, remind::remind_snooze,
-            config, config_recreate, tutorial, list_init_scripts, write_init_types, list_looks, read_look, update_check, reload_config, save_view, setup, save_config, list_files, read_file, file_exists, write_file, attach_file, attach_bytes, md_import, highlights_import, unused_attachments, trash_attachments,
+            config, config_recreate, tutorial, list_init_scripts, write_init_types, list_looks, read_look, update_check, reload_config, save_view, setup, save_config, list_files, read_file, file_exists, write_file, attach_file, attach_bytes, md_import, highlights_import, task_import, unused_attachments, trash_attachments,
             agenda, overdue_scheduled, todos, habit_overview, search_todos, org_heading, org_edit, org_sort, org_planning, read_date, date_stamp, read_past_date, org_context,
             take_open_paths, org_targets, org_tags, drill_cards, metric_trend, org_refile, org_refile_many, org_archive_many, org_refile_same, org_refile_same_many, org_refile_copy, org_refile_copy_same, org_clone, note_extract, note_duplicate, crypt_lock, crypt_unlock, crypt_rekey, crypt_relock, crypt_remove, crypt_forget, idle::idle_has_source, org_archive, org_archive_done, capture_insert, ledger_add, ledger_month, ledger_week, ledger_month_review, ledger_year, ledger_projects, ledger_csv, ledger_import_preview, ledger_import, ledger_accept, ledger_accept_all, ledger_recurring, ledger_recurring_file, ledger_recurring_mark, capture_path, meeting_events, meeting_note, capture_templates, note_templates, template_prompts, capture_template, task_entry, date_preview, tc_dashboard, tc_project_hours, expected_hours_for,
             notes_new, note_titles, notes_nodes, notes_backlinks, retitle_candidates, retitle_links, rename_note, move_note, merge_note, trash_note, trashed_notes, restore_note, notes_search, notes_occur, notes_graph, notes_orphans, notes_broken_links, notes_web_links, notes_crypt_unlocked, org_stuck, org_goals, notes_recent, notes_stale, note_history, note_version, transclude_text, include_text, notes_tags, notes_tagged, tag_rename, tag_renames, notes_replace, tag_rename_undo, retag_queries, person_view, people_last, waiting_for, inbox_count, inbox_entries, notes_unlinked, notes_ensure_id, notes_heading_id, org_blockers, org_blocked_at,
