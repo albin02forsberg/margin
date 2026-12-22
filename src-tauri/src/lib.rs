@@ -3906,7 +3906,10 @@ fn stem(path: &Path) -> String {
 /// TEXT (the buffer of PATH) with its `#+TRANSCLUDE:` (#796) and `#+INCLUDE:` (#1618) lines, then its `{{{macro}}}` calls (#1617) expanded.
 fn expand(s: &App, path: &Path, text: &str) -> String {
     let (notes, deny) = s.include_roots();
-    macros::expand(&notes::expand_transclusions(&s.files(), &notes::IncludeRoots { notes: &notes, deny: &deny }, path, text, &|p| s.check(p)))
+    let local = |t: std::time::SystemTime| chrono::DateTime::<chrono::Local>::from(t).naive_local();
+    let file = path.file_name().map_or(String::new(), |f| f.to_string_lossy().into_owned());
+    let env = macros::Env { file: &file, now: chrono::Local::now().naive_local(), mtime: std::fs::metadata(path).and_then(|m| m.modified()).ok().map(local) };
+    macros::expand(&notes::expand_transclusions(&s.files(), &notes::IncludeRoots { notes: &notes, deny: &deny }, path, text, &|p| s.check(p)), &env)
 }
 
 /// Note PATH's bibliography: its `#+BIBLIOGRAPHY:` files in TEXT, else the setting's (#1358); never an error.

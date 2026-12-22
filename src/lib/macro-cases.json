@@ -13,5 +13,8 @@
   { "name": "unclosed block runs to the end", "text": "#+MACRO: a A\n{{{a}}}\n#+begin_example\n{{{a}}}\n", "out": "#+MACRO: a A\nA\n#+begin_example\n{{{a}}}\n" },
   { "name": "definition in a code block", "text": "#+begin_src org\n#+MACRO: a A\n#+end_src\n{{{a}}}\n", "out": "#+begin_src org\n#+MACRO: a A\n#+end_src\n{{{a}}}\n" },
   { "name": "eval template ignored", "text": "#+MACRO: e (eval (+ 1 2))\n{{{e}}}\n", "out": "#+MACRO: e (eval (+ 1 2))\n{{{e}}}\n" },
-  { "name": "no newline at end", "text": "#+MACRO: a A\n* {{{a}}} heading", "out": "#+MACRO: a A\n* A heading" }
+  { "name": "no newline at end", "text": "#+MACRO: a A\n* {{{a}}} heading", "out": "#+MACRO: a A\n* A heading" },
+  { "name": "built-in keywords", "text": "#+TITLE: Notes\n#+AUTHOR: Mia\n#+EMAIL: m@x.se\n#+KEYWORDS: a\n#+keywords: b\n{{{title}}} by {{{Author}}} ({{{email}}}): {{{keyword(Keywords)}}}\n", "out": "#+TITLE: Notes\n#+AUTHOR: Mia\n#+EMAIL: m@x.se\n#+KEYWORDS: a\n#+keywords: b\nNotes by Mia (m@x.se): a b\n" },
+  { "name": "built-in date keyword", "text": "#+DATE: <2026-01-02 Fri>\n{{{date}}}\n", "out": "#+DATE: <2026-01-02 Fri>\n<2026-01-02 Fri>\n" },
+  { "name": "definition beats built-in", "text": "#+TITLE: T\n#+MACRO: title mine\n{{{title}}} {{{a}}}\n#+MACRO: a <{{{title}}}>\n", "out": "#+TITLE: T\n#+MACRO: title mine\nmine <mine>\n#+MACRO: a <{{{title}}}>\n" }
 ]

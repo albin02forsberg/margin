@@ -26,9 +26,9 @@ export function linkAbbrevs(text: string): Map<string, string> {
   return m;
 }
 
-/** `#+MACRO: name template` definitions of TEXT by lowercase name (#1617): first wins, src/example blocks are code, `(eval …)` and `results` ignored. Mirrors `macros::parse_macros`. */
-export function macroDefs(text: string): Map<string, string> {
-  const m = new Map<string, string>();
+/** The `#+KEY: value` lines of TEXT as [lowercase key, value], src/example blocks skipped (an unclosed one runs to the end). Mirrors `macros::keywords`. */
+function keywords(text: string): [string, string][] {
+  const out: [string, string][] = [];
   let code = false;
   for (const l of text.split("\n")) {
     const t = l.trimStart().toLowerCase();
@@ -36,7 +36,17 @@ export function macroDefs(text: string): Map<string, string> {
       code = !(code && (t.startsWith("#+end_src") || t.startsWith("#+end_example")));
       continue;
     }
-    const d = /^\s*#\+macro:[ \t]+([\w-]+)(?:[ \t]+(.*?))?\s*$/i.exec(l);
+    const k = /^\s*#\+([\w-]+):(?:[ \t]+(.*?))?\s*$/.exec(l);
+    if (k) out.push([k[1].toLowerCase(), k[2] ?? ""]);
+  }
+  return out;
+}
+
+/** `#+MACRO: name template` definitions of TEXT by lowercase name (#1617): first wins, src/example blocks are code, `(eval …)` and `results` ignored. Mirrors `macros::parse_macros`. */
+export function macroDefs(text: string): Map<string, string> {
+  const m = new Map<string, string>();
+  for (const [k, v] of keywords(text)) {
+    const d = k === "macro" ? /^([\w-]+)(?:[ \t]+(.*?))?$/.exec(v) : null;
     const name = d?.[1].toLowerCase(), tpl = d?.[2] ?? "";
     if (name && name !== "results" && !tpl.startsWith("(eval") && !m.has(name)) m.set(name, tpl);
   }
@@ -46,16 +56,24 @@ export function macroDefs(text: string): Map<string, string> {
 const CALL = /\{\{\{([A-Za-z][\w-]*)(?:\((.*?)\))?\}\}\}/g;
 const SPAN = /(?:^|[\s({'"])(=[^\s=~](?:.*?\S)?=|~[^\s=~](?:.*?\S)?~)/g;
 type Hit = { from: number; to: number; text: string };
-/** Line L with its calls of DEFS expanded, results again up to depth 3; calls in `=…=` / `~…~` spans and unknown names
- *  stay. HITS gets each expanded call's range in L and its expansion. */
-function macroLine(l: string, defs: Map<string, string>, depth: number, hits?: Hit[]): string {
+type Ctx = { defs: Map<string, string>; kw: Map<string, string> };
+/** Built-in NAME(ARGS) the editor can show: `title`, `author`, `email`, `keyword(NAME)` and `date` from set keywords;
+ *  the path, time and property ones are resolved at export only (`macros::builtin`). */
+function builtin(name: string, args: string[], kw: Map<string, string>): string | undefined {
+  if (name === "keyword") return kw.get((args[0] ?? "").trim().toLowerCase());
+  if (["title", "author", "email"].includes(name) || (name === "date" && !(args[0] ?? "").trim())) return kw.get(name);
+}
+/** Line L with its calls expanded: definitions (results again up to depth 3), else built-ins; calls in `=…=` / `~…~`
+ *  spans and unknown names stay. HITS gets each expanded call's range in L and its expansion. */
+function macroLine(l: string, c: Ctx, depth: number, hits?: Hit[]): string {
   const spans = [...l.matchAll(SPAN)].map((m) => { const a = m.index! + m[0].length - m[1].length; return [a, a + m[1].length]; });
-  return l.replace(CALL, (all, name: string, a: string | undefined, at: number) => {
-    const tpl = defs.get(name.toLowerCase()), end = at + all.length;
-    if (tpl == null || spans.some(([x, y]) => x < end && y > at && (x < at || y > end))) return all;
+  return l.replace(CALL, (all, n: string, a: string | undefined, at: number) => {
+    const name = n.toLowerCase(), tpl = c.defs.get(name), end = at + all.length;
+    if (spans.some(([x, y]) => x < end && y > at && (x < at || y > end))) return all;
     const args = a == null ? [] : a.split(/(?<!\\),/).map((s) => s.replace(/\\,/g, ",").trimStart());
-    const r = tpl.replace(/\$([1-9])/g, (_, d) => args[+d - 1] ?? "");
-    const x = depth < 3 ? macroLine(r, defs, depth + 1) : r;
+    const r = tpl?.replace(/\$([1-9])/g, (_, d) => args[+d - 1] ?? "");
+    const x = r == null ? builtin(name, args, c.kw) : depth < 3 ? macroLine(r, c, depth + 1) : r;
+    if (x == null) return all;
     hits?.push({ from: at, to: end, text: x });
     return x;
   });
@@ -66,8 +84,9 @@ function macroLine(l: string, defs: Map<string, string>, depth: number, hits?: H
 export function macroSpans(text: string): Hit[] {
   const out: Hit[] = [];
   if (!text.includes("{{{")) return out;
-  const defs = macroDefs(text);
-  if (!defs.size) return out;
+  const kw = new Map<string, string>();
+  for (const [k, v] of keywords(text)) kw.set(k, kw.has(k) ? `${kw.get(k)} ${v}` : v);
+  const c: Ctx = { defs: macroDefs(text), kw };
   const ls = text.split("\n"), low = (k: number) => ls[k].trim().toLowerCase();
   for (let i = 0, at = 0; i < ls.length; at += ls[i].length + 1, i++) {
     const t = low(i), kind = /^#\+begin_(\w*)/.exec(t)?.[1];
@@ -79,7 +98,7 @@ export function macroSpans(text: string): Hit[] {
     }
     if (t === "#" || t.startsWith("#+") || t.startsWith("# ") || t === ":" || t.startsWith(": ") || !ls[i].includes("{{{")) continue;
     const hits: Hit[] = [];
-    macroLine(ls[i], defs, 1, hits);
+    macroLine(ls[i], c, 1, hits);
     for (const h of hits) out.push({ from: at + h.from, to: at + h.to, text: h.text });
   }
   return out;
