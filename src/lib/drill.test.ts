@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { addDays, capNew, cloze, decks, due, forecast, forecastLine, grade, propValue, type Card, type Cloze } from "./drill.ts";
+import { addDays, bury, capNew, cloze, decks, due, forecast, forecastLine, grade, propValue, type Card, type Cloze } from "./drill.ts";
 
 const card = (title: string, d: string | null, interval: number | null = null, ease: number | null = null): Card => ({ path: "/n/a.org", line: 0, title, body: "x", tags: [], due: d, interval, ease });
 
@@ -35,6 +35,11 @@ test("grade: a reviewed card grows by its ease; again resets; ease floors at 1.3
 
 test("propValue: one KEY VALUE per line", () => {
   assert.equal(propValue({ due: "2026-10-24", interval: 1, ease: 2.3 }), "DRILL_DUE 2026-10-24\nDRILL_INTERVAL 1\nDRILL_EASE 2.3");
+});
+
+test("bury: scheduled cards get only a due date tomorrow, new cards stay unscheduled", () => {
+  assert.equal(bury(card("a", "2026-10-01", 3, 2.5), "2026-12-31"), "DRILL_DUE 2027-01-01");
+  assert.equal(bury(card("a", null), "2026-12-31"), null);
 });
 
 /** The question face of a cloze, or null. */
