@@ -107,3 +107,10 @@ export function capNew(cards: Card[], introduced: number, limit: number) {
 export function shift(cards: Card[], path: string, line: number, delta: number) {
   if (delta) for (const c of cards) if (c.path === path && c.line > line) c.line += delta;
 }
+
+/** End-of-session numbers from each reviewed card's FINAL grade (Again then Good counts as Good) and the session's MS: cards per grade, their total, the share graded Again (%) and "m:ss". */
+export function summarise(finals: Grade[], ms: number) {
+  const counts = [1, 2, 3, 4].map((g) => finals.filter((x) => x === g).length);
+  const s = Math.max(0, Math.round(ms / 1000));
+  return { n: finals.length, counts, again: finals.length ? Math.round((counts[0] / finals.length) * 100) : 0, time: `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}` };
+}

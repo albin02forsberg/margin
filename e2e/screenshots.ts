@@ -481,6 +481,24 @@ async function pngs() {
     await pause();
   }
 
+  if (want("drill-summary")) { // #1669: the end-of-session summary
+    await command("Flashcards: review a deck");
+    await find(".picker", "spanish");
+    await type("cards");
+    await pause(300);
+    await browser.keys(Key.Enter);
+    await find(".dialog .q", "");
+    for (let i = 0; i < 20 && !(await texts(".dialog")).join().includes("reviewed in"); i++) { // 3 = good
+      await browser.keys(" ");
+      await browser.keys(i % 3 ? "3" : "1");
+      await pause(200);
+    }
+    await find(".dialog", "reviewed in");
+    await shot("drill-summary");
+    await browser.keys(Key.Enter);
+    await pause();
+  }
+
   if (want("citations")) { // #1335: author-year chips, an unknown key flagged, `@` completion inside [cite:…]
     await open("Sync literature", "literature.org");
     await browser.keys(Key.Escape);

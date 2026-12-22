@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { addDays, bury, capNew, cloze, decks, due, forecast, forecastLine, grade, propValue, shift, type Card, type Cloze } from "./drill.ts";
+import { addDays, bury, capNew, cloze, decks, due, forecast, forecastLine, grade, propValue, shift, summarise, type Card, type Cloze } from "./drill.ts";
 
 const card = (title: string, d: string | null, interval: number | null = null, ease: number | null = null): Card => ({ path: "/n/a.org", line: 0, title, body: "x", tags: [], due: d, interval, ease });
 
@@ -109,4 +109,9 @@ test("capNew: reviewed cards always, new ones up to the day's limit", () => {
   assert.deepEqual(t(1, 2), ["old n1", 2]);
   assert.deepEqual(t(5, 2), ["old", 3]); // over the limit already (it was lowered)
   assert.deepEqual(t(9, 0), ["old n1 n2 n3", 0]); // 0 = no limit
+});
+
+test("summarise: counts per final grade, share Again and time, no division by zero", () => {
+  assert.deepEqual(summarise([1, 3, 3, 4], 125_000), { n: 4, counts: [1, 0, 2, 1], again: 25, time: "2:05" });
+  assert.deepEqual(summarise([], 0), { n: 0, counts: [0, 0, 0, 0], again: 0, time: "0:00" });
 });
