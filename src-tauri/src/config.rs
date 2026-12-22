@@ -133,6 +133,8 @@ pub struct Config {
     pub mcp_write: bool,
     /// Let `margin --add`, `--journal`, `--clock` and `--clock-out` write (off: only `--status` works).
     pub cli_write: bool,
+    /// File a `margin://capture` link without asking when it fills all of the template's prompts (off: always confirm).
+    pub deep_link_silent: bool,
     /// Reopen the last session's tabs on startup.
     pub restore_tabs: bool,
     /// Underline misspelled words in org notes (the webview's own spell checker).
@@ -372,6 +374,7 @@ impl Default for Config {
             ai_exclude: vec![],
             mcp_write: false,
             cli_write: true,
+            deep_link_silent: false,
             restore_tabs: true,
             spellcheck: false,
             spellcheck_languages: vec![],
@@ -1041,6 +1044,12 @@ mod tests {
         assert!(Config::load(&p).is_err() && Config::load_or_create(&p).is_err());
         assert_eq!(std::fs::read(&p).unwrap(), b"notes_dir = \"\xff\"\n");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn deep_link_silent_defaults_off() {
+        assert!(!toml::from_str::<Config>("").unwrap().deep_link_silent);
+        assert!(toml::from_str::<Config>("deep_link_silent = true").unwrap().deep_link_silent);
     }
 
     #[test]
