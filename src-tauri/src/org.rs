@@ -554,7 +554,7 @@ pub fn habit_n(h: &Headline, today: NaiveDate, days: i64) -> Option<Habit> {
     done.sort();
     done.dedup();
     let m = done.len();
-    let back = |j: usize| sub_interval(s.date, n * j as u32, u);
+    let back = |j: usize| sub_interval(s.date, n.saturating_mul(j as u32), u);
     // Due date before done[i]; i == m is now.
     let due = |i: usize| match k.as_str() {
         _ if i == m => Some(s.date),
@@ -564,7 +564,7 @@ pub fn habit_n(h: &Headline, today: NaiveDate, days: i64) -> Option<Habit> {
         _ => (0..2000).map(back).take_while(|&g| g > done[i - 1]).last(),
     };
     // Overdue after this; the due date itself without a max.
-    let late = |d: NaiveDate| s.max.map_or(d, |(mn, mu)| d + (add_interval(d, mn, mu) - add_interval(d, n, u)));
+    let late = |d: NaiveDate| s.max.map_or(d, |(mn, mu)| d.checked_add_signed(add_interval(d, mn, mu) - add_interval(d, n, u)).unwrap_or(d));
     let bar = (0..days)
         .map(|i| today - Duration::days(days - 1 - i))
         .map(|d| {
@@ -600,10 +600,10 @@ pub fn habits(files: &[Arc<OrgFile>], kw: &Kw, today: NaiveDate, days: i64) -> V
 
 pub fn add_interval(d: NaiveDate, n: u32, unit: char) -> NaiveDate {
     match unit {
-        'd' => d + Duration::days(n as i64),
-        'w' => d + Duration::weeks(n as i64),
+        'd' => d.checked_add_signed(Duration::days(n as i64)).unwrap_or(d),
+        'w' => d.checked_add_signed(Duration::weeks(n as i64)).unwrap_or(d),
         'm' => d.checked_add_months(Months::new(n)).unwrap_or(d),
-        'y' => d.checked_add_months(Months::new(n * 12)).unwrap_or(d),
+        'y' => n.checked_mul(12).and_then(|m| d.checked_add_months(Months::new(m))).unwrap_or(d),
         _ => d,
     }
 }
@@ -611,8 +611,8 @@ pub fn add_interval(d: NaiveDate, n: u32, unit: char) -> NaiveDate {
 fn sub_interval(d: NaiveDate, n: u32, unit: char) -> NaiveDate {
     match unit {
         'm' => d.checked_sub_months(Months::new(n)).unwrap_or(d),
-        'y' => d.checked_sub_months(Months::new(n * 12)).unwrap_or(d),
-        _ => d - (add_interval(d, n, unit) - d),
+        'y' => n.checked_mul(12).and_then(|m| d.checked_sub_months(Months::new(m))).unwrap_or(d),
+        _ => d.checked_sub_signed(add_interval(d, n, unit) - d).unwrap_or(d),
     }
 }
 
@@ -1278,8 +1278,13 @@ pub fn set_keyword(text: &str, line: usize, kw: &Kw, new: Option<&str>, now: Nai
                     ".+" => add_interval(today, *n, *u),
                     "++" => {
                         let mut d = add_interval(ts.date, *n, *u);
-                        while d <= today {
-                            d = add_interval(d, *n, *u);
+                        // Stop when the date no longer advances (+0d, overflow clamp).
+                        for _ in 0..10_000 {
+                            let nd = add_interval(d, *n, *u);
+                            if d > today || nd <= d {
+                                break;
+                            }
+                            d = nd;
                         }
                         d
                     }
@@ -1915,7 +1920,7 @@ pub fn clone_shift(text: &str, line: usize, n: u32, step: &str, kw: &Kw) -> Resu
         TS.replace_all(s, |c: &regex::Captures| {
             let m = &c[0];
             match NaiveDate::parse_from_str(&c[1], "%Y-%m-%d") {
-                Ok(d) => TS_HEAD.replace(m, format!("<{}", add_interval(d, k * by, unit).format("%Y-%m-%d %a"))).into_owned(),
+                Ok(d) => TS_HEAD.replace(m, format!("<{}", add_interval(d, k.saturating_mul(by), unit).format("%Y-%m-%d %a"))).into_owned(),
                 Err(_) => m.to_string(),
             }
         })
@@ -3444,6 +3449,23 @@ mod tests {
         let f = parse(Path::new("x.org"), &format!("{}* DONE B\nCLOSED: [2026-09-30 Wed]\n* DONE C\nbody CLOSED: [2026-09-30 Wed]\n", done("* TODO A\n")), &kw());
         let cl: Vec<_> = f.headlines.iter().map(|h| h.closed).collect();
         assert_eq!(cl, vec![Some(at()), Some(d("2026-09-30").and_hms_opt(0, 0, 0).unwrap()), None]);
+    }
+
+    #[test]
+    fn huge_and_zero_repeaters_do_not_panic_or_hang() {
+        for rep in ["+99999999d", "++99999999d", "++0d", "+0d", ".+0d", "+4294967295y", "++4294967295y", "+4294967295w", "++4294967295m"] {
+            let t = format!("* TODO H\nSCHEDULED: <2026-01-01 Thu {rep}>\n:PROPERTIES:\n:STYLE: habit\n:END:\n");
+            let r = set_keyword(&t, 0, &kw(), Some("DONE"), at(), true);
+            assert!(r.contains("SCHEDULED: <"), "{rep}: {r}");
+            let hl = &parse(Path::new("h.org"), &r, &kw()).headlines[0];
+            assert!(habit(hl, d("2026-10-02")).is_some(), "{rep}");
+        }
+        let t = "* TODO H\nSCHEDULED: <2026-01-01 Thu ++0d>\n";
+        assert!(set_keyword(t, 0, &kw(), Some("DONE"), at(), true).contains("<2026-01-01 Thu ++0d>"));
+        // Unchanged for normal repeaters; sub_interval falls back to the date on overflow.
+        assert_eq!(add_interval(d("2026-01-31"), 1, 'm'), d("2026-02-28"));
+        assert_eq!(sub_interval(d("2026-01-01"), u32::MAX, 'd'), d("2026-01-01"));
+        assert_eq!(sub_interval(d("2026-01-01"), u32::MAX, 'y'), d("2026-01-01"));
     }
 
     #[test]
