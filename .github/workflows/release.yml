@@ -1,6 +1,6 @@
 name: Release
 
-# Push a tag like v0.2.0 to build installers for Linux, macOS and Windows
+# Push a tag like v0.2.0 to build installers for Linux and Windows
 # and attach them to a draft GitHub release.
 on:
   push:
@@ -33,8 +33,6 @@ jobs:
         include:
           - platform: ubuntu-22.04
             args: '--features embedded-ai'
-          - platform: macos-latest
-            args: '--target universal-apple-darwin --features embedded-ai'
           - platform: windows-latest
             args: '--features embedded-ai'
     runs-on: ${{ matrix.platform }}
@@ -45,8 +43,6 @@ jobs:
           node-version: 24
           cache: npm
       - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
@@ -58,7 +54,6 @@ jobs:
       # Built-in AI (llama.cpp, #132) needs cmake, a C++ compiler and libclang: all on the runners.
       # On x86_64 it uses AVX2 (ai.rs refuses CPUs without it); llama.cpp's default is SSE only.
       - name: llama.cpp CPU features
-        if: matrix.platform != 'macos-latest'
         shell: bash
         run: printf 'GGML_AVX=ON\nGGML_AVX2=ON\nGGML_FMA=ON\nGGML_F16C=ON\nGGML_BMI2=ON\n' >> "$GITHUB_ENV"
       - run: npm ci
@@ -86,7 +81,7 @@ jobs:
   # attaches the .pkg.tar.zst and its PKGBUILD to the draft release. Not on the AUR (needs the owner's account).
   arch:
     needs: build
-    if: ${{ !cancelled() }} # a failed macOS or Windows leg shouldn't hold back the Linux package
+    if: ${{ !cancelled() }} # a failed Windows leg shouldn't hold back the Linux package
     runs-on: ubuntu-latest
     container: archlinux:latest
     permissions:

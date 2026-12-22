@@ -7,7 +7,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 **Margin** — Cross-platform desktop app for notes (org files), tasks, journal, and time tracking.
 - Frontend: SvelteKit + TypeScript + Svelte 5 + CodeMirror
 - Backend: Rust + Tauri (single-package repo: `/src` frontend, `/src-tauri` backend)
-- Multi-platform: Linux (AppImage/deb/rpm), macOS (DMG), Windows (exe) via GitHub Actions
+- Multi-platform: Linux (AppImage/deb/rpm), Windows (exe) via GitHub Actions
 
 ## Build & Test
 
@@ -39,7 +39,7 @@ npm run tauri build  # Release binary for current OS only
 Version bumping and release process:
 1. Edit `src-tauri/tauri.conf.json` to bump version
 2. `git tag v<version> && git push --tags`
-3. GitHub Actions CI/CD runs, builds for all three OS, creates draft release
+3. GitHub Actions CI/CD runs, builds for Linux and Windows, creates draft release
 4. Manual publish makes live (installed copies auto-update via TAURI_SIGNING_PRIVATE_KEY)
 
 CI/CD secrets needed: `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`

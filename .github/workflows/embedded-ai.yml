@@ -1,7 +1,7 @@
 name: embedded-ai
 
-# Builds the built-in AI (llama.cpp, cargo feature `embedded-ai`, #132) on the other release
-# platforms when a change could break it; Linux is covered by CI's `cargo test`.
+# Builds the built-in AI on Windows when a change could break it;
+# Linux is covered by CI.
 on:
   pull_request:
     paths:
@@ -20,8 +20,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - platform: macos-latest
-            targets: aarch64-apple-darwin x86_64-apple-darwin
           - platform: windows-latest
             targets: x86_64-pc-windows-msvc
     runs-on: ${{ matrix.platform }}
@@ -29,20 +27,14 @@ jobs:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+          targets: ${{ matrix.targets }}
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
       - name: llama.cpp CPU features (as in release.yml)
-        if: matrix.platform != 'macos-latest'
         shell: bash
         run: printf 'GGML_AVX=ON\nGGML_AVX2=ON\nGGML_FMA=ON\nGGML_F16C=ON\nGGML_BMI2=ON\n' >> "$GITHUB_ENV"
-      # tauri build sets MACOSX_DEPLOYMENT_TARGET from minimumSystemVersion; llama.cpp needs >= 10.15.
-      - name: macOS deployment target (as tauri build)
-        if: matrix.platform == 'macos-latest'
-        run: echo "MACOSX_DEPLOYMENT_TARGET=$(jq -r .bundle.macOS.minimumSystemVersion src-tauri/tauri.conf.json)" >> "$GITHUB_ENV"
-      # Link the binary too (not just `--lib`): link-time failures, e.g. compiler-rt on macOS (#223),
-      # only show up there. `tauri::generate_context!` needs the frontend dir to exist.
+      # Link the binary too (not just --lib); tauri::generate_context! needs the frontend dir.
       - name: Stub frontend
         shell: bash
         run: mkdir -p build && touch build/index.html
