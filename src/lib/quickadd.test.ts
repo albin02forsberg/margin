@@ -24,6 +24,10 @@ test("title never empty", () => {
 test("multi-word date phrases", () => {
   assert.deepEqual(parseQuickAdd("Call Anna next fri 14:00").dates[0], { title: "Call Anna", date: "next fri 14:00" });
   assert.deepEqual(parseQuickAdd("Pay rent in 3 days").dates[0], { title: "Pay rent", date: "in 3 days" });
+  assert.deepEqual(parseQuickAdd("Call back in 2 hours").dates[0], { title: "Call back", date: "in 2 hours" });
+  assert.deepEqual(parseQuickAdd("Tea in 30 min").dates[0], { title: "Tea", date: "in 30 min" });
+  assert.deepEqual(parseQuickAdd("Tea in 2h #home").dates[0], { title: "Tea", date: "in 2h" });
+  assert.deepEqual(parseQuickAdd("Tea in 2m").dates, []); // m is months in org, not minutes
   assert.deepEqual(parseQuickAdd("Report eom").dates, [{ title: "Report", date: "eom" }]);
   assert.deepEqual(parseQuickAdd("Report eoy").dates, [{ title: "Report", date: "eoy" }]);
   assert.deepEqual(parseQuickAdd("Report end of year").dates[0], { title: "Report", date: "end of year" });

@@ -2506,6 +2506,17 @@ pub fn read_date(input: &str, today: NaiveDate) -> Option<When> {
     read_date_ws(input, today, ws)
 }
 
+/// `read_date` for prompts with a time field: a leading "in N hour(s)|h|minute(s)|min(s)" ("in 2h",
+/// "in 30 min"; not "m", that's months) is NOW plus that, to the minute, and may be followed by a
+/// repeater or warning cookie. Date-only prompts keep plain `read_date`, which rejects these.
+pub fn read_date_at(input: &str, now: NaiveDateTime) -> Option<When> {
+    static IN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^\s*in\s+(\d+)\s*(hours?|h|minutes?|mins?)(\s.*)?$").unwrap());
+    let Some(c) = IN.captures(input) else { return read_date(input, now.date()) };
+    let per = if c[2].to_lowercase().starts_with('h') { 60 } else { 1 };
+    let at = now.checked_add_signed(Duration::try_minutes(c[1].parse::<i64>().ok()?.checked_mul(per)?)?)?;
+    read_date(&format!("{} {}{}", at.date(), at.format("%H:%M"), c.get(3).map_or("", |m| m.as_str())), now.date())
+}
+
 /// `read_date` with the week starting on WS.
 fn read_date_ws(input: &str, today: NaiveDate, ws: Weekday) -> Option<When> {
     let input = date_words(input, today, ws);
@@ -4132,6 +4143,30 @@ mod tests {
         for bad in ["0pm", "13pm", "fri 13 pm", "fri 3 p", "fri 3:60pm", "pm", "fri 15 am"] {
             assert_eq!(r(bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn reads_hours_and_minutes_from_now() {
+        let at = |h, m| d("2026-10-05").and_hms_opt(h, m, 42).unwrap(); // seconds are dropped
+        let r = |s: &str, now| read_date_at(s, now).map(|w| (w.0.to_string(), w.1.unwrap_or_default(), w.2, w.3));
+        let ok = |d: &str, t: &str| Some((d.to_string(), t.to_string(), None, None));
+        assert_eq!(r("in 2 hours", at(14, 5)), ok("2026-10-05", "16:05"));
+        assert_eq!(r("In 1 Hour", at(14, 5)), ok("2026-10-05", "15:05"));
+        assert_eq!(r("in 5 hours", at(22, 0)), ok("2026-10-06", "03:00")); // rolls over midnight
+        assert_eq!(r("in 90 minutes", at(9, 45)), ok("2026-10-05", "11:15"));
+        assert_eq!(r("in 30 min", at(9, 45)), ok("2026-10-05", "10:15"));
+        assert_eq!(r("in 1 minute", at(9, 45)), ok("2026-10-05", "09:46"));
+        assert_eq!(r("in 2h", at(9, 0)), ok("2026-10-05", "11:00"));
+        assert_eq!(r("in 15mins", at(9, 0)), ok("2026-10-05", "09:15"));
+        assert_eq!(r("in 0 hours", at(9, 0)), ok("2026-10-05", "09:00"));
+        assert_eq!(r("in 2 hours -1d", at(9, 0)), Some(("2026-10-05".into(), "11:00".into(), None, Some("-1d".into()))));
+        assert_eq!(r("in 2 hours 14:00", at(9, 0)), None); // a second time
+        assert_eq!(r("in 2m", at(9, 0)), None); // m is months in org, not minutes
+        assert_eq!(r("in 99999999999999999999 hours", at(9, 0)), None);
+        assert_eq!(r("in 3 days", at(9, 0)), Some(("2026-10-08".into(), String::new(), None, None))); // everything else as read_date
+        assert_eq!(r("fri 14:00", at(9, 0)), ok("2026-10-09", "14:00"));
+        assert!(read_date("in 2 hours", d("2026-10-05")).is_none()); // date-only prompts
+        assert!(read_past_date("in 2 hours", d("2026-10-05")).is_none());
     }
 
     #[test]

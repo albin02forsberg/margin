@@ -4,7 +4,7 @@ export type QuickAdd = { title: string; tags: string[]; priority: string; dates:
 const DATE_WORD = /^(today|tomorrow|eow|eom|eoy|noon|(mon|tue|wed|thu|fri|sat|sun)[a-z]*|[+-]\d*(mon|tue|wed|thu|fri|sat|sun)[a-z]*|\+\d+[dwmy]|(\d{4}-)?\d{1,2}-\d{1,2}|\d{1,2}:\d{2}|\d{1,2}(:\d{2})?[ap]m)$/i;
 const MONTH = "(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\\.?", DAY = "\\d{1,2}(st|nd|rd|th)?";
 /** Multi-word date phrases, peeled as one unit ("next fri", "this fri", "in 3 days", "end of month", "jun 5", "5 june 2027", "3 pm"). */
-const DATE_PHRASE = new RegExp(`^((next|this) [a-z]+|in \\d+ (day|week|month|year)s?|end of (week|month|year)|${MONTH} ${DAY},?( \\d{4})?|${DAY} ${MONTH}( \\d{4})?|\\d{1,2}(:\\d{2})? [ap]m)$`, "i");
+const DATE_PHRASE = new RegExp(`^((next|this) [a-z]+|in \\d+ (day|week|month|year)s?|in \\d+ ?(hours?|h|minutes?|mins?)|end of (week|month|year)|${MONTH} ${DAY},?( \\d{4})?|${DAY} ${MONTH}( \\d{4})?|\\d{1,2}(:\\d{2})? [ap]m)$`, "i");
 
 /** `dates` are candidate (title, raw date text) splits, longest date first; the caller validates them
  *  (the grammar lives in Rust: `date_preview`). Only a trailing run is taken and the title never ends up empty. */

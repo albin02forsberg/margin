@@ -1154,24 +1154,24 @@ fn org_archive_done(s: State<App>, src: String, dst: String, src_path: String) -
 }
 
 /// Date input → Some(date), "" → None, unreadable → error.
-fn opt_date_at(input: &str, today: NaiveDate) -> R<Option<org::When>> {
+fn opt_date_at(input: &str, now: NaiveDateTime) -> R<Option<org::When>> {
     if input.trim().is_empty() {
         return Ok(None);
     }
-    org::read_date(input, today).map(Some).ok_or_else(|| format!("can't read date \"{input}\""))
+    org::read_date_at(input, now).map(Some).ok_or_else(|| format!("can't read date \"{input}\""))
 }
 
 #[tauri::command]
 fn task_entry(s: State<App>, title: String, priority: Option<String>, tags: Vec<String>, scheduled: String, deadline: String) -> R<String> {
-    task_text(&s.cfg().todo_keywords, &title, priority.as_deref(), tags, &scheduled, &deadline, today())
+    task_text(&s.cfg().todo_keywords, &title, priority.as_deref(), tags, &scheduled, &deadline, timeclock::now())
 }
 
-/// The heading `task_entry` files: the first TODO keyword, dates read relative to TODAY.
-fn task_text(todo: &[String], title: &str, priority: Option<&str>, tags: Vec<String>, scheduled: &str, deadline: &str, today: NaiveDate) -> R<String> {
+/// The heading `task_entry` files: the first TODO keyword, dates read relative to NOW.
+fn task_text(todo: &[String], title: &str, priority: Option<&str>, tags: Vec<String>, scheduled: &str, deadline: &str, now: NaiveDateTime) -> R<String> {
     if title.trim().is_empty() {
         return Err("the task needs a title".into());
     }
-    Ok(org::task_entry(title, todo.first().map(String::as_str), priority.filter(|p| !p.is_empty()), tags, opt_date_at(scheduled, today)?, opt_date_at(deadline, today)?))
+    Ok(org::task_entry(title, todo.first().map(String::as_str), priority.filter(|p| !p.is_empty()), tags, opt_date_at(scheduled, now)?, opt_date_at(deadline, now)?))
 }
 
 /// Human preview of a date input, for live feedback while typing.
@@ -1184,15 +1184,15 @@ fn date_preview(input: String, kind: Option<String>) -> String {
     // Planning prompts (kind given) also take a `norepeat` word.
     if kind.is_some() && input.split_whitespace().any(|w| w == org::NO_REPEAT) {
         let rest = input.split_whitespace().filter(|w| *w != org::NO_REPEAT).collect::<Vec<_>>().join(" ");
-        let d = date_preview_at(&rest, today(), scheduled);
+        let d = date_preview_at(&rest, timeclock::now(), scheduled);
         return if d.is_empty() { "no repeat, keeps the date".into() } else if d.starts_with('✗') { d } else { format!("{d}, no repeat") };
     }
-    date_preview_at(&input, today(), scheduled)
+    date_preview_at(&input, timeclock::now(), scheduled)
 }
 
 /// SCHEDULED: a `-3d` cookie delays the entry instead of warning ahead.
-fn date_preview_at(input: &str, today: NaiveDate, scheduled: bool) -> String {
-    preview_when(opt_date_at(input, today), scheduled)
+fn date_preview_at(input: &str, now: NaiveDateTime, scheduled: bool) -> String {
+    preview_when(opt_date_at(input, now), scheduled)
 }
 
 fn preview_when(when: R<Option<org::When>>, scheduled: bool) -> String {
@@ -1519,11 +1519,11 @@ fn capture_file(notes: &Path, file: &str, date_input: Option<&str>, now: NaiveDa
 /// repeater (alone: keeps the date and time).
 #[tauri::command]
 fn org_planning(s: State<App>, text: String, line: usize, kind: String, input: String) -> R<String> {
-    let new = planning_at(&text, line, &kind, &input, today())?;
+    let new = planning_at(&text, line, &kind, &input, timeclock::now())?;
     Ok(if s.cfg().log_reschedule { org::log_reschedule(&text, &new, line, timeclock::now()) } else { new })
 }
 
-fn planning_at(text: &str, line: usize, kind: &str, input: &str, today: NaiveDate) -> R<String> {
+fn planning_at(text: &str, line: usize, kind: &str, input: &str, now: NaiveDateTime) -> R<String> {
     let stop = org::NO_REPEAT;
     let words: Vec<&str> = input.split_whitespace().collect();
     let d = if input.trim() == "rm" {
@@ -1537,24 +1537,24 @@ fn planning_at(text: &str, line: usize, kind: &str, input: &str, today: NaiveDat
                 None => return Ok(text.to_string()),
             }
         } else {
-            org::read_date(&rest, today).ok_or("can't parse date")?
+            org::read_date_at(&rest, now).ok_or("can't parse date")?
         };
         Some((date, time, Some(stop.to_string()), warn))
     } else {
-        Some(org::read_date(input, today).ok_or("can't parse date")?)
+        Some(org::read_date_at(input, now).ok_or("can't parse date")?)
     };
     Ok(org::set_planning(text, line, kind, d))
 }
 
 /// Active timestamp for INPUT (blank = today), keeping time range, repeater and warning.
-fn date_stamp_at(input: &str, today: NaiveDate) -> R<String> {
-    let (d, time, rep, warn) = opt_date_at(input, today)?.unwrap_or((today, None, None, None));
+fn date_stamp_at(input: &str, now: NaiveDateTime) -> R<String> {
+    let (d, time, rep, warn) = opt_date_at(input, now)?.unwrap_or((now.date(), None, None, None));
     Ok(org::ts_string(d, time.as_deref(), rep.as_deref(), warn.as_deref()))
 }
 
 #[tauri::command]
 fn date_stamp(input: String) -> R<String> {
-    date_stamp_at(&input, today())
+    date_stamp_at(&input, timeclock::now())
 }
 
 #[tauri::command]
@@ -5402,56 +5402,63 @@ mod tests {
     #[test]
     fn dates_read_relative_to_a_given_today() {
         let t = mon();
+        let n = t.and_hms_opt(9, 30, 0).unwrap();
         assert_eq!(date_at("+1d", t), Ok(iso("2026-10-13")));
         assert_eq!(date_at("fri", t), Ok(iso("2026-10-16")));
         assert_eq!(date_at("2026-12-24", t), Ok(iso("2026-12-24")));
         assert_eq!(date_at("", t), Ok(t)); // blank is today here, unlike opt_date_at
         assert_eq!(date_at("soon", t), Err("can't parse date: soon".into()));
-        assert_eq!((opt_date_at("", t), opt_date_at("  ", t)), (Ok(None), Ok(None)));
-        assert_eq!(opt_date_at("+1d 14:00", t), Ok(Some((iso("2026-10-13"), Some("14:00".into()), None, None))));
-        assert_eq!(opt_date_at("soon", t), Err("can't read date \"soon\"".into()));
-        assert_eq!(date_stamp_at("fri +1w", t).unwrap(), "<2026-10-16 Fri +1w>");
-        assert_eq!(date_stamp_at("fri -3d", t).unwrap(), "<2026-10-16 Fri -3d>");
-        assert_eq!(date_stamp_at("fri 14:00-15:30", t).unwrap(), "<2026-10-16 Fri 14:00-15:30>");
-        assert_eq!(date_stamp_at("", t).unwrap(), "<2026-10-12 Mon>");
-        assert!(date_stamp_at("soon", t).is_err());
-        assert_eq!(date_preview_at(" ", t, false), "");
-        assert_eq!(date_preview_at("fri", t, false), "Friday 16 October 2026");
-        assert_eq!(date_preview_at("fri 14:00", t, false), "Friday 16 October 2026, 14:00");
-        assert_eq!(date_preview_at("soon", t, false), "✗ can't read this date");
-        assert_eq!(date_preview_at("fri 2pm", t, false), "Friday 16 October 2026, 14:00");
-        assert_eq!(date_preview_at("fri 2px", t, false), "✗ can't read this date");
-        assert_eq!(date_preview_at("fri +1w", t, false), "Friday 16 October 2026, every week");
-        assert_eq!(date_preview_at("fri 9:00 ++2d", t, false), "Friday 16 October 2026, 09:00, every 2 days, catching up");
-        assert_eq!(date_preview_at("today .+1m", t, false), "Monday 12 October 2026, 1 month after done");
-        assert_eq!(date_preview_at("fri -3d", t, false), "Friday 16 October 2026, warn 3 days before");
-        assert_eq!(date_preview_at("fri -3d", t, true), "Friday 16 October 2026, show 3 days later");
-        assert_eq!(date_preview_at("fri 9:00 +1w -1w", t, false), "Friday 16 October 2026, 09:00, every week, warn 1 week before");
+        assert_eq!((opt_date_at("", n), opt_date_at("  ", n)), (Ok(None), Ok(None)));
+        assert_eq!(opt_date_at("+1d 14:00", n), Ok(Some((iso("2026-10-13"), Some("14:00".into()), None, None))));
+        assert_eq!(opt_date_at("soon", n), Err("can't read date \"soon\"".into()));
+        assert_eq!(date_stamp_at("fri +1w", n).unwrap(), "<2026-10-16 Fri +1w>");
+        assert_eq!(date_stamp_at("fri -3d", n).unwrap(), "<2026-10-16 Fri -3d>");
+        assert_eq!(date_stamp_at("fri 14:00-15:30", n).unwrap(), "<2026-10-16 Fri 14:00-15:30>");
+        assert_eq!(date_stamp_at("", n).unwrap(), "<2026-10-12 Mon>");
+        assert!(date_stamp_at("soon", n).is_err());
+        assert_eq!(date_preview_at(" ", n, false), "");
+        assert_eq!(date_preview_at("fri", n, false), "Friday 16 October 2026");
+        assert_eq!(date_preview_at("fri 14:00", n, false), "Friday 16 October 2026, 14:00");
+        assert_eq!(date_preview_at("soon", n, false), "✗ can't read this date");
+        assert_eq!(date_preview_at("fri 2pm", n, false), "Friday 16 October 2026, 14:00");
+        assert_eq!(date_preview_at("fri 2px", n, false), "✗ can't read this date");
+        assert_eq!(date_preview_at("fri +1w", n, false), "Friday 16 October 2026, every week");
+        assert_eq!(date_preview_at("fri 9:00 ++2d", n, false), "Friday 16 October 2026, 09:00, every 2 days, catching up");
+        assert_eq!(date_preview_at("today .+1m", n, false), "Monday 12 October 2026, 1 month after done");
+        assert_eq!(date_preview_at("fri -3d", n, false), "Friday 16 October 2026, warn 3 days before");
+        assert_eq!(date_preview_at("fri -3d", n, true), "Friday 16 October 2026, show 3 days later");
+        assert_eq!(date_preview_at("fri 9:00 +1w -1w", n, false), "Friday 16 October 2026, 09:00, every week, warn 1 week before");
+        assert_eq!(date_preview_at("in 2 hours", n, false), "Monday 12 October 2026, 11:30"); // #1627
+        assert_eq!(date_stamp_at("in 15 hours", n).unwrap(), "<2026-10-13 Tue 00:30>");
+        assert_eq!(date_at("in 2 hours", t), Err("can't parse date: in 2 hours".into())); // date-only
     }
 
     #[test]
     fn task_text_and_planning() {
         let (t, todo) = (mon(), vec!["NEXT".to_string(), "TODO".into()]);
-        assert_eq!(task_text(&todo, "  ", None, vec![], "", "", t), Err("the task needs a title".into()));
-        assert_eq!(task_text(&todo, "Call", Some(""), vec![], "", "", t), Ok("* NEXT Call\n".into())); // first keyword, empty priority dropped
-        assert_eq!(task_text(&[], "Call", Some("A"), vec!["home".into()], "+1d", "fri 09:00", t), Ok("* [#A] Call :home:\nSCHEDULED: <2026-10-13 Tue> DEADLINE: <2026-10-16 Fri 09:00>\n".into()));
-        assert_eq!(task_text(&[], "Water", None, vec![], "fri +1w", "", t), Ok("* Water\nSCHEDULED: <2026-10-16 Fri +1w>\n".into()));
-        assert_eq!(task_text(&[], "Pay", None, vec![], "", "fri +1m -3d", t), Ok("* Pay\nDEADLINE: <2026-10-16 Fri +1m -3d>\n".into()));
-        assert_eq!(task_text(&todo, "Call", None, vec![], "", "soon", t), Err("can't read date \"soon\"".into()));
+        let n = t.and_hms_opt(9, 30, 0).unwrap();
+        assert_eq!(task_text(&todo, "  ", None, vec![], "", "", n), Err("the task needs a title".into()));
+        assert_eq!(task_text(&todo, "Call", Some(""), vec![], "", "", n), Ok("* NEXT Call\n".into())); // first keyword, empty priority dropped
+        assert_eq!(task_text(&[], "Call", Some("A"), vec!["home".into()], "+1d", "fri 09:00", n), Ok("* [#A] Call :home:\nSCHEDULED: <2026-10-13 Tue> DEADLINE: <2026-10-16 Fri 09:00>\n".into()));
+        assert_eq!(task_text(&[], "Water", None, vec![], "fri +1w", "", n), Ok("* Water\nSCHEDULED: <2026-10-16 Fri +1w>\n".into()));
+        assert_eq!(task_text(&[], "Pay", None, vec![], "", "fri +1m -3d", n), Ok("* Pay\nDEADLINE: <2026-10-16 Fri +1m -3d>\n".into()));
+        assert_eq!(task_text(&todo, "Call", None, vec![], "", "soon", n), Err("can't read date \"soon\"".into()));
         let set = "* TODO A\nDEADLINE: <2026-10-13 Tue>\n";
-        assert_eq!(planning_at("* TODO A\n", 0, "DEADLINE", "+1d", t), Ok(set.into()));
-        assert_eq!(planning_at(set, 0, "DEADLINE", " rm ", t), Ok("* TODO A\n".into()));
-        assert_eq!(planning_at(set, 0, "DEADLINE", "soon", t), Err("can't parse date".into()));
+        assert_eq!(planning_at("* TODO A\n", 0, "DEADLINE", "+1d", n), Ok(set.into()));
+        assert_eq!(planning_at(set, 0, "DEADLINE", " rm ", n), Ok("* TODO A\n".into()));
+        assert_eq!(planning_at(set, 0, "DEADLINE", "soon", n), Err("can't parse date".into()));
+        assert_eq!(planning_at(set, 0, "DEADLINE", "in 30 min", n), Ok("* TODO A\nDEADLINE: <2026-10-12 Mon 10:00>\n".into()));
+        assert_eq!(task_text(&[], "Call", None, vec![], "in 1h", "", n), Ok("* Call\nSCHEDULED: <2026-10-12 Mon 10:30>\n".into()));
         // `norepeat` drops the repeater (#474); alone it keeps date, time and warning cookie.
         let rep = "* TODO A\nSCHEDULED: <2026-10-05 Mon 09:00 .+1w/2w -3d>\n";
-        assert_eq!(planning_at(rep, 0, "SCHEDULED", "norepeat", t), Ok("* TODO A\nSCHEDULED: <2026-10-05 Mon 09:00 -3d>\n".into()));
-        assert_eq!(planning_at(rep, 0, "SCHEDULED", "fri norepeat", t), Ok("* TODO A\nSCHEDULED: <2026-10-16 Fri -3d>\n".into()));
-        assert_eq!(planning_at(set, 0, "DEADLINE", "norepeat", t), Ok(set.into())); // nothing to drop
-        assert_eq!(planning_at("* TODO A\n", 0, "DEADLINE", "norepeat", t), Ok("* TODO A\n".into()));
+        assert_eq!(planning_at(rep, 0, "SCHEDULED", "norepeat", n), Ok("* TODO A\nSCHEDULED: <2026-10-05 Mon 09:00 -3d>\n".into()));
+        assert_eq!(planning_at(rep, 0, "SCHEDULED", "fri norepeat", n), Ok("* TODO A\nSCHEDULED: <2026-10-16 Fri -3d>\n".into()));
+        assert_eq!(planning_at(set, 0, "DEADLINE", "norepeat", n), Ok(set.into())); // nothing to drop
+        assert_eq!(planning_at("* TODO A\n", 0, "DEADLINE", "norepeat", n), Ok("* TODO A\n".into()));
         assert!(org::read_date("norepeat", t).is_none()); // other date prompts still reject it
         // Drop on a repeating stuck task (#1067): norepeat first, then the cancel keyword really cancels.
         let kw = org::Kw { todo: vec!["TODO".into()], done: vec!["DONE".into(), "CANCELLED".into()] };
-        let r = planning_at("* TODO A\nSCHEDULED: <2026-10-05 Mon +1w>\n", 0, "SCHEDULED", "norepeat", t).unwrap();
+        let r = planning_at("* TODO A\nSCHEDULED: <2026-10-05 Mon +1w>\n", 0, "SCHEDULED", "norepeat", n).unwrap();
         let r = org::set_keyword(&r, 0, &kw, Some("CANCELLED"), t.and_hms_opt(9, 0, 0).unwrap(), true);
         assert!(r.starts_with("* CANCELLED A") && !r.contains("+1w") && !r.contains("LAST_REPEAT"), "{r}");
     }
