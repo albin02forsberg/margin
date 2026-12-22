@@ -31,7 +31,9 @@ function keywords(text: string): [string, string][] {
   const out: [string, string][] = [];
   let code = false;
   for (const l of text.split("\n")) {
-    const t = l.trimStart().toLowerCase();
+    const u = l.trimStart();
+    if (u.charCodeAt(0) !== 35) continue; // only `#` lines open, close or are keywords
+    const t = u.toLowerCase();
     if (code || t.startsWith("#+begin_src") || t.startsWith("#+begin_example")) {
       code = !(code && (t.startsWith("#+end_src") || t.startsWith("#+end_example")));
       continue;
@@ -43,9 +45,9 @@ function keywords(text: string): [string, string][] {
 }
 
 /** `#+MACRO: name template` definitions of TEXT by lowercase name (#1617): first wins, src/example blocks are code, `(eval …)` and `results` ignored. Mirrors `macros::parse_macros`. */
-export function macroDefs(text: string): Map<string, string> {
+export function macroDefs(text: string, kws = keywords(text)): Map<string, string> {
   const m = new Map<string, string>();
-  for (const [k, v] of keywords(text)) {
+  for (const [k, v] of kws) {
     const d = k === "macro" ? /^([\w-]+)(?:[ \t]+(.*?))?$/.exec(v) : null;
     const name = d?.[1].toLowerCase(), tpl = d?.[2] ?? "";
     if (name && name !== "results" && !tpl.startsWith("(eval") && !m.has(name)) m.set(name, tpl);
@@ -84,10 +86,11 @@ function macroLine(l: string, c: Ctx, depth: number, hits?: Hit[]): string {
 export function macroSpans(text: string): Hit[] {
   const out: Hit[] = [];
   if (!text.includes("{{{")) return out;
-  const kw = new Map<string, string>();
-  for (const [k, v] of keywords(text)) kw.set(k, kw.has(k) ? `${kw.get(k)} ${v}` : v);
-  const c: Ctx = { defs: macroDefs(text), kw };
-  const ls = text.split("\n"), low = (k: number) => ls[k].trim().toLowerCase();
+  const kw = new Map<string, string>(), kws = keywords(text);
+  for (const [k, v] of kws) kw.set(k, kw.has(k) ? `${kw.get(k)} ${v}` : v);
+  const c: Ctx = { defs: macroDefs(text, kws), kw };
+  if (!c.defs.size && !kw.size) return out; // nothing can expand
+  const ls = text.split("\n"), low = (k: number) => { const s = ls[k].trim(); return s.charCodeAt(0) === 35 ? s.toLowerCase() : s; };
   for (let i = 0, at = 0; i < ls.length; at += ls[i].length + 1, i++) {
     const t = low(i), kind = /^#\+begin_(\w*)/.exec(t)?.[1];
     if (kind != null && kind !== "quote") {
