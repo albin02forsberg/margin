@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Flashcard review: the question, Space/Enter reveals the answer, 1-4 grades it; "again" comes back at the end; s skips, b buries until tomorrow.
+  // Flashcard review: the question, Space/Enter reveals the answer, 1-4 grades it; "again" comes back at the end; s skips, b buries until tomorrow, e stops and opens the card's note.
   import { tick } from "svelte";
   import { cloze, type Card, type Grade } from "./drill";
 
@@ -9,22 +9,23 @@
   let shown = $state(false);
   let info = $state(""); // the deck and its forecast
   let done = $state(0);
+  let editing: Card | undefined; // e: open this card's note after closing
   let skipped = 0; // skipped or buried, not graded
   let box = $state<HTMLElement>();
   let prevFocus: HTMLElement | null = null;
   let busy = false; // a grade is being saved
   let onGrade: (c: Card, g: Grade) => Promise<boolean> = async () => true;
   let onBury: (c: Card) => Promise<boolean> = async () => true;
-  let closed: (r: { n: number; skipped: number }) => void = () => {};
+  let closed: (r: { n: number; skipped: number; edit?: Card }) => void = () => {};
 
   const parts = $derived(queue[0] ? cloze(queue[0].body) : null); // a cloze card: the body blanked, then revealed
 
   export const isOpen = () => active;
 
-  /** Review CARDS; GRADE saves one (false: skip the card); ABOUT is shown under the header. BURY pushes a scheduled card to tomorrow (false: failed). Resolves with the numbers graded and skipped. */
-  export async function open(cards: Card[], grade: (c: Card, g: Grade) => Promise<boolean>, about = "", bury: (c: Card) => Promise<boolean> = async () => true): Promise<{ n: number; skipped: number }> {
+  /** Review CARDS; GRADE saves one (false: skip the card); ABOUT is shown under the header. BURY pushes a scheduled card to tomorrow (false: failed). Resolves with the numbers graded and skipped, and the card to edit when `e` ended the session. */
+  export async function open(cards: Card[], grade: (c: Card, g: Grade) => Promise<boolean>, about = "", bury: (c: Card) => Promise<boolean> = async () => true): Promise<{ n: number; skipped: number; edit?: Card }> {
     prevFocus = document.activeElement as HTMLElement | null;
-    [queue, shown, done, skipped, onGrade, onBury, info, active] = [[...cards], false, 0, 0, grade, bury, about, true];
+    [queue, shown, done, skipped, editing, onGrade, onBury, info, active] = [[...cards], false, 0, 0, undefined, grade, bury, about, true];
     await tick();
     box?.focus();
     return new Promise((r) => (closed = r));
@@ -33,7 +34,7 @@
   function close() {
     active = false;
     prevFocus?.focus();
-    closed({ n: done, skipped });
+    closed({ n: done, skipped, edit: editing });
   }
 
   async function rate(g: Grade) {
@@ -65,6 +66,7 @@
     e.stopPropagation();
     if (e.key === "Escape") close();
     else if ((e.key === " " || e.key === "Enter") && !shown) shown = true;
+    else if (e.key === "e" && queue[0] && !busy) (editing = queue[0]), close();
     else if (e.key === "s" || e.key === "b") skip(e.key === "b");
     else if (shown && /^[1-4]$/.test(e.key)) rate(+e.key as Grade);
     else return;
@@ -89,9 +91,9 @@
           <button type="button" onclick={() => rate((i + 1) as Grade)}><kbd>{i + 1}</kbd> {l}</button>
         {/each}
       </footer>
-      <p class="hint">s skips · b buries until tomorrow</p>
+      <p class="hint">s skips · b buries until tomorrow · e edits the note</p>
     {:else}
-      <footer><span>Space or ↵ shows the answer · s skips · b buries · Esc stops</span><button type="button" class="primary" onclick={() => (shown = true)}>Show answer</button></footer>
+      <footer><span>Space or ↵ shows the answer · s skips · b buries · e edits · Esc stops</span><button type="button" class="primary" onclick={() => (shown = true)}>Show answer</button></footer>
     {/if}
   </div>
 {/if}

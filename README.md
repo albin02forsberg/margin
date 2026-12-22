@@ -170,7 +170,7 @@ asks for a deck, which can be all cards, one note's (named by its path, e.g. `wo
 untagged note. It then reviews that deck's due cards: `Space`/`Enter` shows the answer, then `1`–`4` grades it
 (again / hard / good / easy; "again" comes back later in the session). `s` skips a card for this
 session without grading it; `b` buries it until tomorrow (its interval and ease stay; a never-reviewed card is
-only skipped), and `Space n u` undoes that. A line under the header shows
+only skipped), and `Space n u` undoes that. `e` ends the review and opens the card's note at its heading. A line under the header shows
 the deck's forecast: due now, new (never reviewed), due tomorrow, and due in the next 7 days.
 `drill_new_per_day` (Settings → Flashcards, default 20, 0 = no limit) caps how many new cards a day
 brings in; the rest wait, shown as `new 20 (of 300)`. The count of new cards reviewed today is kept
