@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { addDays, cloze, due, grade, propValue, type Card, type Cloze } from "./drill.ts";
+import { addDays, cloze, decks, due, forecast, forecastLine, grade, propValue, type Card, type Cloze } from "./drill.ts";
 
-const card = (title: string, d: string | null, interval: number | null = null, ease: number | null = null): Card => ({ path: "/n/a.org", line: 0, title, body: "x", due: d, interval, ease });
+const card = (title: string, d: string | null, interval: number | null = null, ease: number | null = null): Card => ({ path: "/n/a.org", line: 0, title, body: "x", tags: [], due: d, interval, ease });
 
 test("addDays: month and year boundaries", () => {
   assert.equal(addDays("2026-10-30", 3), "2026-11-02");
@@ -63,4 +63,18 @@ test("cloze: none, macros, nested braces and code are left alone", () => {
   assert.equal(cloze("#+begin_src js\nf({{x}})\n#+END_SRC"), null);
   assert.equal(q("#+begin_src js\nf({{x}})\n#+end_src\nthe {{answer}}"), "#+begin_src js\nf({{x}})\n#+end_src\nthe [...]");
   assert.equal(q("x = {{1}} and y={{2}}"), "x = [...] and y=[...]");
+});
+
+test("decks: all, then notes and tags (own or inherited) A-Z", () => {
+  const cs: Card[] = [{ ...card("a", null), path: "/n/spanish.org", tags: ["lang"] }, { ...card("b", null), path: "/n/sub/french.org", tags: ["lang", "verbs"] }, card("c", null)];
+  const ds = decks(cs);
+  assert.deepEqual(ds.map((d) => [d.label, d.cards.map((c) => c.title).join("")]), [["All", "abc"], ["a", "c"], ["french", "b"], ["spanish", "a"], [":lang:", "ab"], [":verbs:", "b"]]);
+  assert.deepEqual(decks([card("x", null)]).map((d) => d.label), ["All", "a"]); // one note, no tags: nothing to pick
+});
+
+test("forecast: due now, new, tomorrow and the next 7 days by due date", () => {
+  const cs = [card("old", "2026-10-01"), card("today", "2026-10-23"), card("new", null), card("new2", null), card("tmrw", "2026-10-24"), card("d7", "2026-10-30"), card("d8", "2026-10-31")];
+  const f = forecast(cs, "2026-10-23");
+  assert.deepEqual(f, { due: 2, new: 2, tomorrow: 1, week: 2 });
+  assert.equal(forecastLine(f), "Due now 2 · new 2 · tomorrow 1 · next 7 days 2");
 });

@@ -211,6 +211,27 @@ npm ci && npm run build
 rsync -a dist/ deploy@harbor:/srv/app/
 `);
 
+  // #1651: flashcards in two notes and a filetag, so the review offers decks.
+  write(join(notes, "spanish.org"), `
+#+title: Spanish
+#+filetags: :lang:
+
+* el puerto :drill:
+the harbor
+* el muelle :drill:
+the pier
+`);
+  write(join(notes, "french.org"), `
+#+title: French
+#+filetags: :lang:
+
+* le quai :drill:
+:PROPERTIES:
+:DRILL_DUE: ${iso(new Date(Date.now() + 86400000))}
+:END:
+the quay
+`);
+
   // #1617: `#+MACRO:` definitions and calls, shown expanded off the cursor line.
   write(join(notes, "macros.org"), `
 #+title: Harbor release notes
@@ -432,6 +453,14 @@ async function pngs() {
     await open("Orchard platform", "orchard.org");
   }
 
+  if (want("drill-decks")) { // #1651: the deck picker with due/total counts
+    await command("Flashcards: review a deck");
+    await find(".picker", "spanish");
+    await shot("drill-decks");
+    await browser.keys(Key.Escape);
+    await pause();
+  }
+
   if (want("macros")) { // #1617: {{{name(args)}}} calls show their expansion
     await open("Harbor release notes", "macros.org");
     await browser.keys(Key.Escape);
@@ -441,7 +470,11 @@ async function pngs() {
   }
 
   if (want("drill-cloze")) { // #1650: the question face of a cloze card
-    await command("Flashcards: review due");
+    await command("Flashcards: review a deck");
+    await find(".picker", "spanish");
+    await type("cards");
+    await pause(300);
+    await browser.keys(Key.Enter); // the cards.org deck
     await find(".dialog .a", "[slot]");
     await shot("drill-cloze");
     await browser.keys(Key.Escape);

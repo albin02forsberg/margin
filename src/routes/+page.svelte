@@ -51,7 +51,7 @@
   import WhatsNew from "$lib/WhatsNew.svelte";
   import Rhythm from "$lib/Rhythm.svelte";
   import Activity from "$lib/Activity.svelte";
-  import { due as drillDue, grade as drillGrade, propValue as drillProps, type Card } from "$lib/drill";
+  import { decks as drillDecks, due as drillDue, forecast as drillForecast, forecastLine, grade as drillGrade, propValue as drillProps, type Card } from "$lib/drill";
   import Projects from "$lib/Projects.svelte";
   import Ledger from "$lib/Ledger.svelte";
   import Habits from "$lib/Habits.svelte";
@@ -2637,16 +2637,22 @@
     if (how === "restore" && t === tab) { ed.applyText(view, text); flash(`Restored version ${sha.slice(0, 8)} (u undoes)`); }
   }
 
-  /** Review the due `:drill:` flashcards (#703); each grade writes the card's schedule to its drawer (undo: Space n u). */
+  /** Review the due `:drill:` flashcards of a deck (all, a note or a tag; #703, #1651); each grade writes the card's
+   *  schedule to its drawer (undo: Space n u). */
   async function reviewDrill() {
     const t = new Date(), today = `${t.getFullYear()}-${pad(t.getMonth() + 1)}-${pad(t.getDate())}`;
-    const cards = drillDue(await call<Card[]>("drill_cards"), today);
-    if (!cards.length) return flash("No flashcards due (tag a heading :drill:, its text is the answer)");
+    const all = drillDecks(await call<Card[]>("drill_cards"));
+    if (!all[0].cards.length) return flash("No flashcards (tag a heading :drill:, its text is the answer)");
+    // One note and no tags: every deck is "All", so there is nothing to pick.
+    const deck = all.length <= 2 ? all[0] : await pick({ prompt: "Review a deck", items: all.map((d) => ({ label: d.label, value: d, detail: `${drillDue(d.cards, today).length} due of ${d.cards.length}` })) });
+    if (!deck) return;
+    const cards = drillDue(deck.cards, today), info = `${deck.label} · ${forecastLine(drillForecast(deck.cards, today))}`;
+    if (!cards.length) return flash(`No flashcards due · ${info}`);
     const n = await drill!.open(cards, async (c, g) => {
       // The file may have changed since the cards were collected: only grade the same heading.
       if ((await heading(c))?.title !== c.title) return flash(`Skipped "${c.title}": the note changed`), false;
       return recorded(() => edit(c, "prop", drillProps(drillGrade(c, g, today)))).then(() => true, (e) => (flash(`${e}`), false));
-    });
+    }, info);
     if (n) flash(`Reviewed ${n} card${n === 1 ? "" : "s"}`);
   }
 
@@ -4146,7 +4152,7 @@
     { label: "Notes: import Kindle / Readwise highlights (one note per book, preview first)…", leader: "n I", run: highlightsImport },
     { label: "Tags: undo a rename or text replace (notes put back)…", run: undoTagRename },
     { label: "People: a person's open tasks and mentions (@name)…", leader: "n @", run: () => personView() },
-    { label: "Flashcards: review due :drill: headings", leader: "n d", run: reviewDrill },
+    { label: "Flashcards: review a deck (due :drill: headings)…", leader: "n d", run: reviewDrill },
     { label: "Note: pin / unpin (pinned notes come first in Ctrl+P)", leader: "n p", run: pinNote },
     { label: "Notes: open a pinned note…", leader: "n P", run: pinnedNotes },
     { label: "Bookmark: add at cursor…", leader: "m m", run: addBookmarkHere },
