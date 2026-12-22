@@ -1027,6 +1027,7 @@ describe("Journal, archive and move", () => {
   const extract = "* TODO Big idea :x:\nwhy\n** Part\n";
   const retitle = "* TODO Old name\nsee [[*Old name][here]] and [[*Other]]\n", retitleRef = "[[file:retitle.org::*old name]] [[*Old name]]\n";
   const drill = "* Capital of France? :drill:\nParis\n* Later :drill:\n:PROPERTIES:\n:DRILL_DUE: 2999-01-01\n:END:\nnot due\n";
+  const cards = "* Old card :drill:\n:PROPERTIES:\n:DRILL_DUE: 2000-01-01\n:DRILL_INTERVAL: 3\n:DRILL_EASE: 2.5\n:END:\nold answer\n* Cloze card :drill:\nThe capital is {{Paris}}.\n* Other card :drill:\nother answer\n";
   const blockers = "* TODO Write spec\n* TODO Ship it\n* Phases\n** TODO One\n** TODO Two\n";
   const f = (n: string) => join(d.notes, n);
   /** Leader key sequence KEYS from the editor's normal mode. */
@@ -1049,6 +1050,7 @@ describe("Journal, archive and move", () => {
         writeFileSync(join(notes, "stuck.org"), "* TODO Moving\n** NEXT Go\n* TODO Launch site\n** TODO Pick a host\n** TODO Write copy\n");
         writeFileSync(join(notes, "goals.org"), "* Intro\n* Ship v2 :GOAL:\n:PROPERTIES:\n:TARGET: 2099-01-01\n:END:\n** DONE Spec it\n** TODO Build it\n");
         writeFileSync(join(notes, "drill.org"), drill);
+        writeFileSync(join(notes, "cards.org"), cards);
         writeFileSync(join(notes, "ordered.org"), "* Move flat\n:PROPERTIES:\n:ORDERED: t\n:END:\n** TODO Book van\n** TODO Pack boxes\n");
         writeFileSync(join(notes, "blockers.org"), blockers);
         writeFileSync(join(notes, "preamble.org"), "#+title: Pre\nintro\n* TODO Task\n");
@@ -1501,6 +1503,7 @@ describe("Journal, archive and move", () => {
     await answer("Open a note", "drill");
     await find(".status .file", "drill.org");
     await leader("nd");
+    await answer("Review a deck", "drill");
     await find(".dialog .q", "Capital of France?");
     assert.equal((await texts(".dialog .a")).length, 0, "answer shown before Space");
     await browser.keys(" ");
@@ -1514,6 +1517,43 @@ describe("Journal, archive and move", () => {
     assert.equal((await texts(".dialog")).length, 0, "not-due card was shown");
     await leader("nu");
     await fileMatches(f("drill.org"), (s) => s === drill, "undo didn't restore the card");
+  });
+
+  it("Space n d picks a deck, s skips, b buries, e opens the note, a cloze hides its answer (#1663, #1664, #1662)", async () => {
+    const review = async () => { await leader("nd"); await answer("Review a deck", "cards"); };
+    await leader("nd");
+    await find(".picker label span", "Review a deck");
+    const list = (await texts(".picker")).join("\n");
+    assert.ok(/drill\s*1 due of 2/.test(list) && /cards\s*3 due of 3/.test(list), `deck counts missing: ${list}`);
+    await browser.keys(Key.Enter); // "All" is first; leave it, then pick the cards deck
+    await find(".dialog .q", "Old card");
+    await browser.keys(Key.Escape);
+    await review();
+    await find(".dialog .q", "Old card");
+    assert.equal((await texts(".dialog .q")).join(), "Old card", "another deck's card shown");
+    await browser.keys("s");
+    await find(".dialog .q", "Cloze card");
+    await browser.pause(300);
+    await fileMatches(f("cards.org"), (s) => s === cards, "skip wrote to the note");
+    await find(".dialog .a", "[...]");
+    assert.ok(!(await texts(".dialog .a")).join().includes("Paris"), "cloze answer shown before Space");
+    await browser.keys(" ");
+    await find(".dialog .a", "Paris");
+    await browser.keys("e");
+    await find(".status .file", "cards.org");
+    await find(".cm-activeLine", "Cloze card");
+    assert.equal((await texts(".dialog")).length, 0, "e left the review open");
+    await review();
+    await find(".dialog .q", "Old card");
+    await browser.keys("b");
+    await find(".dialog .q", "Cloze card");
+    const tomorrow = new Date();
+    tomorrow.setDate(tomorrow.getDate() + 1);
+    const buried = cards.replace("2000-01-01", isoDay(tomorrow));
+    await fileMatches(f("cards.org"), (s) => s === buried, "bury didn't write tomorrow's due date");
+    await browser.keys(Key.Escape);
+    await leader("nu");
+    await fileMatches(f("cards.org"), (s) => s === cards, "undo didn't restore the card");
   });
 });
 
