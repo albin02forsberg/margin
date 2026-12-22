@@ -169,7 +169,10 @@ reviews the due cards across all notes: `Space`/`Enter` shows the answer, then `
 (again / hard / good / easy; "again" comes back later in the session). Scheduling is a simple
 SM-2 variant stored in the card's drawer (`:DRILL_DUE:`, `:DRILL_INTERVAL:` in days,
 `:DRILL_EASE:`), so it stays plain text; cards under `:ARCHIVE:` are skipped and `Space n u`
-undoes the last grade.
+undoes the last grade. Cloze cards: write the fact once in the card's text and wrap what to
+remember in `{{…}}` (`{{answer::hint}}` shows the hint, Anki's `{{c1::answer}}` works too); the
+question shows the title and the text with those spans blanked as `[...]`, the answer reveals
+them. Spans in code (`~…~`, `=…=`, src blocks) and triple-brace macros are left alone.
 
 **Vim editing** — the editor has vim keys: search, `ciw`, `o`, `dd`, `u`, `:w`.
 

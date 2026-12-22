@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { addDays, due, grade, propValue, type Card } from "./drill.ts";
+import { addDays, cloze, due, grade, propValue, type Card, type Cloze } from "./drill.ts";
 
 const card = (title: string, d: string | null, interval: number | null = null, ease: number | null = null): Card => ({ path: "/n/a.org", line: 0, title, body: "x", due: d, interval, ease });
 
@@ -35,4 +35,32 @@ test("grade: a reviewed card grows by its ease; again resets; ease floors at 1.3
 
 test("propValue: one KEY VALUE per line", () => {
   assert.equal(propValue({ due: "2026-10-24", interval: 1, ease: 2.3 }), "DRILL_DUE 2026-10-24\nDRILL_INTERVAL 1\nDRILL_EASE 2.3");
+});
+
+/** The question face of a cloze, or null. */
+const q = (body: string) => cloze(body)?.map((p) => (typeof p === "string" ? p : `[${p.hint ?? "..."}]`)).join("") ?? null;
+const answers = (c: Cloze | null) => c?.flatMap((p) => (typeof p === "string" ? [] : [p.answer]));
+
+test("cloze: blanks spans, shows hints, keeps the answers", () => {
+  assert.equal(q("The capital of France is {{Paris}}."), "The capital of France is [...].");
+  assert.equal(q("{{Paris::city}} is in {{France}}"), "[city] is in [...]");
+  assert.deepEqual(answers(cloze("{{Paris::city}} is in {{France}}\nand {{Europe}}")), ["Paris", "France", "Europe"]);
+  assert.deepEqual(cloze("a {{b}} c"), ["a ", { answer: "b", hint: null }, " c"]);
+});
+
+test("cloze: Anki's c1:: prefix is dropped", () => {
+  assert.equal(q("{{c1::Paris::capital}} and {{c::Rome}}"), "[capital] and [...]");
+  assert.deepEqual(answers(cloze("{{c1::Paris::capital}} and {{c::Rome}}")), ["Paris", "Rome"]);
+  assert.deepEqual(answers(cloze("{{cat::pet}}")), ["cat"]); // not a cN:: prefix
+});
+
+test("cloze: none, macros, nested braces and code are left alone", () => {
+  assert.equal(cloze("plain answer"), null);
+  assert.equal(cloze("{{{results(42)}}} and {{{title}}}"), null);
+  assert.equal(cloze("{{a{b}}}"), null);
+  assert.equal(cloze("{{unclosed"), null);
+  assert.equal(cloze("run ~f({{x}})~ or =a {{y}} b="), null);
+  assert.equal(cloze("#+begin_src js\nf({{x}})\n#+END_SRC"), null);
+  assert.equal(q("#+begin_src js\nf({{x}})\n#+end_src\nthe {{answer}}"), "#+begin_src js\nf({{x}})\n#+end_src\nthe [...]");
+  assert.equal(q("x = {{1}} and y={{2}}"), "x = [...] and y=[...]");
 });
