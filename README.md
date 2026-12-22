@@ -393,7 +393,7 @@ heading has none). `margin://capture?template=r&url=…&title=…&body=…` star
 from a bookmarklet or share script (fields are percent-encoded and capped at 8 KB): `template`
 is a template's key (unknown or missing shows the picker), `body` fills `%i`, `url` + `title`
 fill `%a` and any text prompt with "link" in its name (the default Reading list's
-`clip-link`); you still confirm the prompts. The scheme is registered by the installers (macOS app, deb, rpm, Windows);
+`clip-link`); you still confirm the prompts, unless *File margin://capture links without asking* (`deep_link_silent`, off by default; any web page can then add to your notes) is on and the link fills every prompt. The scheme is registered by the installers (macOS app, deb, rpm, Windows);
 an AppImage registers it itself when it starts.
 
 ## Tasks (Today / Tasks views)

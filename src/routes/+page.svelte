@@ -14,7 +14,7 @@
   import type { ChangeSet, ChangeSpec, EditorState } from "@codemirror/state";
   import * as ed from "$lib/editor";
   import { linkFor, asUrl, asWebUrl } from "$lib/weblink";
-  import { prefillAnswers, prefillTemplate, prefillVars, type Prefill } from "$lib/deepcapture";
+  import { silentAnswers, prefillAnswers, prefillTemplate, prefillVars, type Prefill } from "$lib/deepcapture";
   import { babelJob, resultsAt, cacheKey, resultsChange, inlineResult, resultsMode, resultsDrawer, resultsWrap, evalMode, resultsTable, tableOutput, resultsStatus, blockArgs, noteArgs, jobArgs, wrapCode, varsFor, valueCode, tangleFiles, runOrder, fileTarget, resultsFile, withFile, postJob } from "$lib/babel";
   import { svgs } from "$lib/diagram";
   import { accepted, changeLabel, hitKey, type Hit as ReplaceHit } from "$lib/replace";
@@ -2268,7 +2268,8 @@
   async function fileTemplate(t: Tpl, hidden = false, pre?: Prefill) {
     const s = view.state.selection.main;
     let selection = !hidden && inFile() ? view.state.sliceDoc(s.from, s.to) : "";
-    const answers = await askPrompts(t.body, pre);
+    const silent = pre && silentAnswers(!!cfg.config.deep_link_silent, await call("template_prompts", { body: t.body }), pre);
+    const answers = silent || (await askPrompts(t.body, pre));
     if (!answers) return;
     const path: string = await call("capture_path", { file: t.file || cfg.config.inbox });
     // %a / %f: where the capture started, read from the open buffer (no :ID: is added to it).

@@ -16,3 +16,11 @@ export function prefillAnswers(names: string[], p: Prefill): Record<string, stri
   const link = prefillVars(p).link;
   return link ? Object.fromEntries(names.filter((n) => /link/i.test(n)).map((n) => [n, link])) : {};
 }
+
+/** Silent filing (`deep_link_silent`): the answers when the setting is on and the link fills every prompt of the template
+ *  (so no `%^t`/`%^g`, no unrelated text prompt), else null and the prompt dialog shows. */
+export function silentAnswers(on: boolean, prompts: { name: string; kind: string }[], p: Prefill): Record<string, string> | null {
+  if (!on) return null;
+  const given = prefillAnswers(prompts.filter((q) => q.kind === "text").map((q) => q.name), p);
+  return prompts.every((q) => q.kind === "text" && q.name in given) ? given : null;
+}
