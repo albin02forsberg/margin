@@ -1,5 +1,5 @@
 // One-shot commands for scripts, launchers and status bars (#1354): `margin --add`, `--journal`,
-// `--clock`, `--clock-out`, `--break`, `--resume` and `--status` load config.toml like `--mcp` (no window, no running app
+// `--clock`, `--clock-out`, `--break`, `--resume`, `--status` and `--agenda [days] [--count]` load config.toml like `--mcp` (no window, no running app
 // needed), print one line and exit; errors go to stderr with exit code 1. Writes take the same locks
 // and content checks as the MCP server, and a running app picks them up through its file watcher.
 
@@ -16,14 +16,16 @@ pub enum Cmd {
     Break,
     Resume,
     Status,
+    /// The open agenda of the next DAYS days (overdue included); COUNT prints just the number.
+    Agenda { days: i64, count: bool },
 }
 
-const USAGE: &str = "usage: margin --add <task> | --journal <text> | --clock <project> [task] | --clock-out [note] | --break | --resume | --status";
+const USAGE: &str = "usage: margin --add <task> | --journal <text> | --clock <project> [task] | --clock-out [note] | --break | --resume | --status | --agenda [days] [--count]";
 
 /// The command in ARGS (without the program name), None when there's none; Err for a missing argument.
 /// Text arguments are the rest of ARGS joined by spaces, so quoting is optional.
 pub fn parse(args: &[String]) -> Option<Result<Cmd, String>> {
-    let i = args.iter().position(|a| matches!(a.as_str(), "--add" | "--journal" | "--clock" | "--clock-out" | "--break" | "--resume" | "--status"))?;
+    let i = args.iter().position(|a| matches!(a.as_str(), "--add" | "--journal" | "--clock" | "--clock-out" | "--break" | "--resume" | "--status" | "--agenda"))?;
     let rest = |from: usize| args.get(from..).unwrap_or_default().join(" ").trim().to_string();
     let need = |s: String| if s.is_empty() { Err(USAGE.to_string()) } else { Ok(s) };
     Some(match args[i].as_str() {
@@ -33,6 +35,18 @@ pub fn parse(args: &[String]) -> Option<Result<Cmd, String>> {
         "--clock-out" => Ok(Cmd::ClockOut(rest(i + 1))),
         "--break" => Ok(Cmd::Break),
         "--resume" => Ok(Cmd::Resume),
+        "--agenda" => {
+            let a = &args[i + 1..];
+            let (num, count) = match a.first().map(String::as_str) {
+                Some("--count") => (None, true),
+                n => (n, a.get(1).is_some_and(|c| c == "--count")),
+            };
+            match num.map(|n| n.parse::<i64>()) {
+                None => Ok(Cmd::Agenda { days: 1, count }),
+                Some(Ok(d)) => Ok(Cmd::Agenda { days: d.clamp(1, 62), count }),
+                Some(Err(_)) => Err(USAGE.to_string()),
+            }
+        }
         _ => Ok(Cmd::Status),
     })
 }
@@ -57,7 +71,7 @@ fn status_line(cur: Option<(chrono::NaiveDateTime, String, String)>, on_break: O
 
 /// Run CMD against config C; the line to print.
 pub fn exec(c: &Config, cmd: Cmd) -> Result<String, String> {
-    if !matches!(cmd, Cmd::Status) && !c.cli_write {
+    if !matches!(cmd, Cmd::Status | Cmd::Agenda { .. }) && !c.cli_write {
         return Err("writing from the command line is off (cli_write = false in config.toml)".into());
     }
     let root = c.notes();
@@ -66,6 +80,23 @@ pub fn exec(c: &Config, cmd: Cmd) -> Result<String, String> {
         Cmd::Status => {
             let (cur, on_break, today) = tc_of(c, &saved_profile(c)).status();
             Ok(status_line(cur, on_break, today, timeclock::now()))
+        }
+        Cmd::Agenda { days, count } => {
+            // A plain scan of the notes folder (a missing one is an empty agenda); ai_exclude is for AI tools, not for you reading your own tasks.
+            let files = if root.is_dir() { crate::files_of(c, &org::Cache::default()) } else { vec![] };
+            let (items, ..) = mcp::agenda_items(c, &files, None, Some(&format!("+{}", days - 1)))?;
+            // :someday: tasks stay out (the agenda itself keeps them so reminders fire).
+            let items: Vec<_> = items.iter().filter(|i| !org::someday(&i.tags, &i.inherited)).collect();
+            if count {
+                return Ok(items.len().to_string());
+            }
+            let line = |i: &&org::Item| {
+                let late = i.kind == "overdue" || (i.kind == "scheduled" && !i.label.is_empty());
+                let s = if late { "!".into() } else if days > 1 { i.date.format("%m-%d").to_string() } else { "-".to_string() };
+                let parts = i.priority.iter().map(|p| format!("[{p}]")).chain(i.time.clone()).chain(i.keyword.clone()).chain([i.title.clone()]).chain((!i.tags.is_empty()).then(|| format!(":{}:", i.tags.join(":"))));
+                parts.fold(s, |s, p| format!("{s} {p}"))
+            };
+            Ok(items.iter().map(line).collect::<Vec<_>>().join("\n"))
         }
         Cmd::Clock(project, task) => {
             let projects = tc_of(c, &saved_profile(c)).load_projects()?;
@@ -141,9 +172,46 @@ mod tests {
         assert_eq!(parse(&args("--status")), Some(Ok(Cmd::Status)));
         assert_eq!(parse(&args("--break")), Some(Ok(Cmd::Break)));
         assert_eq!(parse(&args("--resume")), Some(Ok(Cmd::Resume)));
-        for a in ["--add", "--journal  ", "--clock"] {
+        assert_eq!(parse(&args("--agenda")), Some(Ok(Cmd::Agenda { days: 1, count: false })));
+        assert_eq!(parse(&args("--agenda 3")), Some(Ok(Cmd::Agenda { days: 3, count: false })));
+        assert_eq!(parse(&args("--agenda --count")), Some(Ok(Cmd::Agenda { days: 1, count: true })));
+        assert_eq!(parse(&args("--agenda 500 --count")), Some(Ok(Cmd::Agenda { days: 62, count: true })));
+        assert_eq!(parse(&args("--count")), None);
+        for a in ["--add", "--journal  ", "--clock", "--agenda soon"] {
             assert_eq!(parse(&args(a)), Some(Err(USAGE.into())), "{a}");
         }
+    }
+
+    #[test]
+    fn agenda_lines() {
+        let dir = std::env::temp_dir().join(format!("margin-cli-agenda-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("notes")).unwrap();
+        let c = Config { notes_dir: dir.join("notes").to_string_lossy().into(), data_dir: dir.join("data").to_string_lossy().into(), cli_write: false, ..Default::default() };
+        let d = |n: i64| (crate::today() + chrono::Duration::days(n)).format("%Y-%m-%d").to_string();
+        let ag = |c: &Config, days, count| exec(c, Cmd::Agenda { days, count });
+        // A missing notes folder is an empty agenda.
+        assert_eq!((ag(&c, 1, false), ag(&c, 1, true)), (Ok(String::new()), Ok("0".into())));
+        std::fs::write(
+            c.notes().join("a.org"),
+            format!(
+                "* TODO [#A] Call Anna :work:\nSCHEDULED: <{t} 14:00>\n* TODO Late\nDEADLINE: <{y}>\n* DONE Done\nSCHEDULED: <{t}>\n* TODO Later\nSCHEDULED: <{n}>\n* TODO Park :someday:\nSCHEDULED: <{t}>\n",
+                t = d(0),
+                y = d(-2),
+                n = d(2)
+            ),
+        )
+        .unwrap();
+        // Works with cli_write off; overdue first marked `!`, done/someday/later left out.
+        let out = ag(&c, 1, false).unwrap();
+        assert_eq!(out.lines().count(), 2, "{out}");
+        assert!(out.lines().any(|l| l.starts_with("! ") && l.ends_with("Late")), "{out}");
+        assert!(out.contains("- [A] 14:00 TODO Call Anna :work:"), "{out}");
+        assert_eq!(ag(&c, 1, true), Ok("2".into()));
+        // A wider window adds the later task, dated.
+        assert_eq!(ag(&c, 3, true), Ok("3".into()));
+        assert!(ag(&c, 3, false).unwrap().contains(&format!("{} TODO Later", &d(2)[5..])));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

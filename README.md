@@ -1449,12 +1449,19 @@ margin --clock Acme Fix login    # clock in on project Acme (any case) with task
 margin --clock-out Wrote tests   # clock out, the note as the session's task
 margin --break                   # pause the running clock; --resume picks it up again
 margin --status                  # "Acme: Fix login 1h12m (today 3h40m)", nothing when clocked out
+margin --agenda                  # today's open tasks plus overdue, one per line: "- [A] 14:00 TODO Call Anna :work:"
+margin --agenda 7                # the next 7 days (at most 62); lines start with the date (MM-DD)
+margin --agenda --count          # just the number of open items due, for a status bar badge
 ```
+
+`--agenda` marks overdue (and late scheduled) items with `!` and leaves out done and `:someday:`
+tasks; nothing due prints nothing. It reads the whole notes folder (`ai_exclude` only applies to AI
+tools).
 
 `--clock` only takes a project the active profile already has (an unknown one is an error listing
 them) and clocks out of a running clock first. The writes use the same locks and changed-on-disk
 checks as the MCP tools. `cli_write` in `config.toml` (on by default; **Let the command line write** in
-Settings → AI chat) turns the writing commands off, leaving `--status`. On Windows, a release build
+Settings → AI chat) turns the writing commands off, leaving `--status` and `--agenda`. On Windows, a release build
 prints nothing in an interactive `cmd` window (it's a GUI program); piped output, which is what
 status bars read, works.
 
