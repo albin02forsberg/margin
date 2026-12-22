@@ -197,6 +197,20 @@ Every berth gets one manifest per visit; a missing Manifest blocks the berth.
 Late manifests go to the harbor master, not to [[file:harbor.org][the Harbor app]].
 `);
 
+  // #1618: `#+INCLUDE:` shows a script that lives next to the note, read-only under the line.
+  write(join(notes, "runbook.org"), `
+#+title: Deploy runbook
+
+Run this from the repo root; it stops on the first failing step.
+#+INCLUDE: "scripts/deploy.sh" src sh :lines "2-"
+`);
+  write(join(notes, "scripts/deploy.sh"), `
+#!/bin/sh
+set -eu
+npm ci && npm run build
+rsync -a dist/ deploy@harbor:/srv/app/
+`);
+
   // #1378: the `activity_calendar`: a meeting today, a fixed block in the day plan.
   const ymd = iso(new Date()).replaceAll("-", "");
   write(join(root, "work.ics"), `BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:demo1\nDTSTART:${ymd}T150000\nDTEND:${ymd}T160000\nSUMMARY:Harbor sprint review\nEND:VEVENT\nEND:VCALENDAR\n`);
@@ -386,6 +400,14 @@ async function pngs() {
     await browser.keys("}"); // cursor off the title line, so it renders
     await shot("radio-targets");
     await shot("toc"); // #1295: the #+TOC: line shows the outline under it
+    await open("Orchard platform", "orchard.org");
+  }
+
+  if (want("include")) { // #1618: the included file shows read-only under the #+INCLUDE: line
+    await open("Deploy runbook", "runbook.org");
+    await browser.keys(Key.Escape);
+    await find(".cm-transclude", "rsync");
+    await shot("include");
     await open("Orchard platform", "orchard.org");
   }
 

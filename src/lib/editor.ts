@@ -27,7 +27,7 @@ import { foldsToStore, headingKeys, keyLines } from "./folds";
 import { reparents } from "./checklistfit";
 import { checklistToTasks, levelAt, listRange, tasksToChecklist } from "./checklist";
 import { toc } from "./toc";
-import { transclusion, transcludeTarget } from "./transclude";
+import { includeFile, transclusion, transcludeTarget } from "./transclude";
 import { completionAt } from "./links";
 import { lineContext, syntaxAt } from "./syntax";
 import { bibEditMatters, bibLine, bibliography, chip, citeAt, citeQuery, cites, citeText, printBibDirective, type BibEntry } from "./cite";
@@ -683,6 +683,8 @@ export function linkAt(state: EditorState, pos: number): string | null {
   const ln = state.doc.lineAt(pos);
   const t = transcludeTarget(ln.text); // anywhere on a #+TRANSCLUDE: line, so gf jumps to the source
   if (t) return t;
+  const inc = includeFile(ln.text); // an #+INCLUDE: line opens its file (#1618)
+  if (inc) return `file:${inc}`;
   const col = pos - ln.from;
   for (const m of ln.text.matchAll(LINK)) {
     if (m.index! <= col && col <= m.index! + m[0].length) return m[1];

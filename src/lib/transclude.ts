@@ -1,6 +1,7 @@
 // `#+TRANSCLUDE: [[link]] props` (org-transclusion's keyword, #784, #797): the target heading's body shows read-only and
 // dimmed under the line, as a block widget, so line numbers and vim motions are untouched. The file keeps only
-// the directive. The backend (`transclude_text`) resolves the link and expands nested transclusions.
+// the directive. The backend (`transclude_text`) resolves the link and expands nested transclusions; `#+INCLUDE:` lines
+// show a file's text the same way (`include_text`).
 import { StateEffect, StateField, type EditorState, type Extension, type Range } from "@codemirror/state";
 import { Decoration, EditorView, ViewPlugin, WidgetType, type DecorationSet } from "@codemirror/view";
 import { invoke } from "@tauri-apps/api/core";
@@ -14,6 +15,12 @@ export const transcludeTarget = (line: string) => DIRECTIVE.exec(line)?.[1].trim
 export const transcludeProps = (line: string) => DIRECTIVE.exec(line)?.[2].trim() ?? "";
 /** The directive line for link TARGET. */
 export const directive = (target: string) => `#+TRANSCLUDE: [[${target}]]`;
+// `#+INCLUDE: "file" src LANG :lines "2-5"` (#1618; org's keyword, path quoted or bare). Kept in sync with `INCLUDE` in notes.rs.
+const INCLUDE = /^\s*#\+include:\s*(?:"([^"\n]+)"|([^\s"]+))([^\n]*)/i;
+/** The file of an `#+INCLUDE:` line (relative to the note's folder), or null. */
+export const includeFile = (line: string) => { const m = INCLUDE.exec(line); return (m?.[1] ?? m?.[2])?.trim() || null; };
+/** What follows the file (`src python :lines "2-5"`; the backend applies it), or "". */
+export const includeProps = (line: string) => INCLUDE.exec(line)?.[3].trim() ?? "";
 
 type Res = { path: string; line: number; text: string } | { error: string };
 /** Results by `from\0link`, shared by every view (a tab switch shows the last one while it refetches). */
@@ -39,21 +46,25 @@ class Block extends WidgetType {
   ignoreEvent() { return true; }
 }
 
+/** The `#+TRANSCLUDE:` (`inc` false) and `#+INCLUDE:` (`inc` true; LINK is the file) lines of S. */
 const targets = (s: EditorState) => {
-  const out: { to: number; link: string; props: string }[] = [];
+  const out: { to: number; link: string; props: string; inc: boolean }[] = [];
   for (let i = 1; i <= s.doc.lines; i++) {
-    const l = s.doc.line(i), link = l.text.includes("#+") ? transcludeTarget(l.text) : null;
-    if (link) out.push({ to: l.to, link, props: transcludeProps(l.text) });
+    const l = s.doc.line(i);
+    if (!l.text.includes("#+")) continue;
+    const link = transcludeTarget(l.text), file = link ? null : includeFile(l.text);
+    if (link) out.push({ to: l.to, link, props: transcludeProps(l.text), inc: false });
+    else if (file) out.push({ to: l.to, link: `file:${file}`, props: includeProps(l.text), inc: true });
   }
   return out;
 };
 
-/** Transclusions for the org note at FROM; FOLLOW opens a link target (the app's link following). */
+/** Transclusions and includes for the org note at FROM; FOLLOW opens a link target (the app's link following). */
 export function transclusion(from: string | undefined, follow: (t: string) => void): Extension {
   if (!from) return [];
-  const key = (link: string, props: string) => `${from}\0${link}\0${props}`;
+  const key = (link: string, props: string, inc: boolean) => `${from}\0${link}\0${props}\0${inc}`;
   const build = (s: EditorState): DecorationSet =>
-    Decoration.set(targets(s).map(({ to, link, props }): Range<Decoration> => Decoration.widget({ widget: new Block(link, cache.get(key(link, props)), follow), block: true, side: 1 }).range(to)));
+    Decoration.set(targets(s).map(({ to, link, props, inc }): Range<Decoration> => Decoration.widget({ widget: new Block(link, cache.get(key(link, props, inc)), follow), block: true, side: 1 }).range(to)));
   const field = StateField.define<DecorationSet>({
     create: build,
     update: (d, tr) => (tr.docChanged || tr.effects.some((e) => e.is(loaded)) ? build(tr.state) : d),
@@ -63,11 +74,11 @@ export function transclusion(from: string | undefined, follow: (t: string) => vo
     let alive = true;
     const pending = new Set<string>();
     const run = (all: boolean) => {
-      for (const { link, props } of targets(v.state)) {
-        const k = key(link, props);
+      for (const { link, props, inc } of targets(v.state)) {
+        const k = key(link, props, inc);
         if (pending.has(k) || (!all && cache.has(k))) continue;
         pending.add(k);
-        invoke<Res>("transclude_text", { link, props, from }).catch((e) => ({ error: String(e) })).then((r) => {
+        (inc ? invoke<Res>("include_text", { file: link.slice(5), props, from }) : invoke<Res>("transclude_text", { link, props, from })).catch((e) => ({ error: String(e) })).then((r) => {
           pending.delete(k);
           cache.set(k, r);
           if (alive) v.dispatch({ effects: loaded.of(null) });

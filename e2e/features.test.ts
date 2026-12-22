@@ -269,6 +269,9 @@ describe("Features", () => {
         writeFileSync(join(notes, "fan.org"), "#+title: Fan\n\nSee [[id:doomed-id][the doomed note]].\n");
         writeFileSync(join(notes, "embed.org"), "#+title: Embed\n\n#+TRANSCLUDE: [[file:source.org::*Agenda]]\nAfter.\n");
         writeFileSync(join(notes, "source.org"), "#+title: Source\n\n* Agenda\n- reuse me\n");
+        writeFileSync(join(notes, "includer.org"), "#+title: Includer\n\n#+INCLUDE: \"tools/run.py\" src python\n");
+        mkdirSync(join(notes, "tools"), { recursive: true });
+        writeFileSync(join(notes, "tools", "run.py"), "print(\"included\")\n");
         writeFileSync(join(notes, "diagram.org"), "#+title: Diagram\n\n#+begin_src mermaid\ngraph TD\n  Plan --> Ship\n#+end_src\n\n#+begin_src mermaid\nnot a diagram ((\n#+end_src\n");
         writeFileSync(join(notes, "peeker.org"), "[[file:peeked.org::*Plan][the plan]] is over there.\n");
         writeFileSync(join(notes, "peeked.org"), "#+title: Peeked\n\n* Plan\n- peek at me\n* Other\n- not me\n");
@@ -572,6 +575,20 @@ describe("Features", () => {
     assert.equal(read(join(d.notes, "embed.org")), "#+title: Embed\n\n#+TRANSCLUDE: [[file:source.org::*Agenda]]\nAfter.\n");
     await (await find(".cm-transclude", "changed on disk")).click();
     await find(".status .file", "source.org");
+  });
+
+  it("shows an #+INCLUDE: file under the line, exports it as a src block and opens it on click (#1618)", async () => {
+    await browser.keys([Key.Ctrl, "p"]);
+    await answer("Open a note", "Includer");
+    await find(".status .file", "includer.org");
+    await find(".cm-transclude", 'print("included")');
+    await browser.keys(" ");
+    await type("em");
+    await find(".picker label span", "Exported to");
+    await browser.keys(Key.Escape);
+    assert.match(read(join(d.exportDir, "includer.md")), /```python\nprint\("included"\)\n```/);
+    await (await find(".cm-transclude", 'print("included")')).click();
+    await find(".status .file", "run.py");
   });
 
   it("renders a #+begin_src mermaid block as a diagram under it, and a broken one as an error (#931)", async () => {
