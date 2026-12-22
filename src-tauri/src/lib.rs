@@ -292,6 +292,7 @@ fn reload_config(app: AppHandle, s: State<App>) -> R<String> {
     if s.tc().locked(|tc| clock_out_before_setup(tc, &old, &new, &profile))? {
         s.backup();
     }
+    org::set_week_start(new.week_start());
     *s.cfg.lock().unwrap() = new.clone();
     *s.cfg_error.lock().unwrap() = None;
     s.cache.clear();
@@ -4150,6 +4151,7 @@ pub fn run() {
                 }
             };
             let profile = saved_profile(&cfg);
+            org::set_week_start(cfg.week_start());
             app.manage(App { cfg_path, cfg: Mutex::new(cfg), cfg_error: Mutex::new(cfg_error), profile: Mutex::new(profile), cache: Default::default(), watcher: Mutex::new(None), semantic: Mutex::new(None), crypt: Mutex::new(None) });
             watch(app.handle());
             {

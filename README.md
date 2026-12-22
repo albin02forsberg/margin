@@ -795,7 +795,10 @@ Vim keys everywhere. `:set number` / `:set relativenumber` (`nu` / `rnu`) show l
 ![A note with its local graph](docs/screenshots/graph.png)
 
 Dates accept `today`, `tomorrow`, `fri`, `+3d`, `-1w`, `12-24`,
-`2026-12-24 14:00`; the input shows what it understood. A repeater after the
+`2026-12-24 14:00`, and words: `in 3 days` / `in 2 weeks`, `next fri` (the
+Friday after the coming one), `next week` (its first day, per `week_start`),
+`next month` (the 1st), `eow` / `end of week`, `eom` / `end of month`; the input
+shows what it understood. A repeater after the
 date (and time) makes the task repeat, as in org: `fri +1w` (every week),
 `mon 09:00 ++1w` (every week, catching up), `today .+1d` (a day after each
 completion), `.+2d/3d` for habits. Setting a new date without one keeps the old repeater.

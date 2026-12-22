@@ -1,7 +1,9 @@
 // Quick-add: peel trailing `#tag`, `!A|B|C` and date words off a task title.
 export type QuickAdd = { title: string; tags: string[]; priority: string; dates: { title: string; date: string }[] };
 
-const DATE_WORD = /^(today|tomorrow|(mon|tue|wed|thu|fri|sat|sun)[a-z]*|\+\d+[dwmy]|(\d{4}-)?\d{1,2}-\d{1,2}|\d{1,2}:\d{2})$/i;
+const DATE_WORD = /^(today|tomorrow|eow|eom|(mon|tue|wed|thu|fri|sat|sun)[a-z]*|\+\d+[dwmy]|(\d{4}-)?\d{1,2}-\d{1,2}|\d{1,2}:\d{2})$/i;
+/** Multi-word date phrases, peeled as one unit ("next fri", "in 3 days", "end of month"). */
+const DATE_PHRASE = /^(next [a-z]+|in \d+ (day|week|month|year)s?|end of (week|month))$/i;
 
 /** `dates` are candidate (title, raw date text) splits, longest date first; the caller validates them
  *  (the grammar lives in Rust: `date_preview`). Only a trailing run is taken and the title never ends up empty. */
@@ -17,7 +19,11 @@ export function parseQuickAdd(text: string): QuickAdd {
     w.pop();
   }
   let n = w.length;
-  while (n > 1 && DATE_WORD.test(w[n - 1])) n--;
+  while (n > 1) {
+    const k = [3, 2].find((k) => n > k && DATE_PHRASE.test(w.slice(n - k, n).join(" "))) ?? (DATE_WORD.test(w[n - 1]) ? 1 : 0);
+    if (!k) break;
+    n -= k;
+  }
   const dates = [];
   for (let i = n; i < w.length; i++) dates.push({ title: w.slice(0, i).join(" "), date: w.slice(i).join(" ") });
   return { title: w.join(" "), tags, priority, dates };

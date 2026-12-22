@@ -2489,11 +2489,26 @@ pub fn log_reschedule(before: &str, after: &str, line: usize, now: NaiveDateTime
     join(lines, after)
 }
 
+/// The `week_start` setting (`Weekday` as days from Monday) for "next week"/"eow"; set on config load.
+static WEEK_START: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+pub fn set_week_start(ws: Weekday) {
+    WEEK_START.store(ws.num_days_from_monday() as u8, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// Parse org-read-date style input: "", "today", "tomorrow", "+3d", "-1w",
-/// "mon".."sun", "2026-10-02", "10-02", "15" (day of month), each optionally
+/// "mon".."sun", "2026-10-02", "10-02", "15" (day of month) or the words in
+/// `date_words` ("next fri", "in 3 days", "eom"...), each optionally
 /// followed by a time "14:00" or range "9:00-10:30", a repeater "+1w",
 /// ".+2d/3d" and/or a warning cookie "-3d"; anything else is rejected.
 pub fn read_date(input: &str, today: NaiveDate) -> Option<When> {
+    let ws = Weekday::try_from(WEEK_START.load(std::sync::atomic::Ordering::Relaxed)).unwrap_or(Weekday::Mon);
+    read_date_ws(input, today, ws)
+}
+
+/// `read_date` with the week starting on WS.
+fn read_date_ws(input: &str, today: NaiveDate, ws: Weekday) -> Option<When> {
+    let input = date_words(input, today, ws);
     let mut parts = input.split_whitespace();
     let first = parts.next().unwrap_or("").to_lowercase();
     let mut first = first.as_str();
@@ -2528,13 +2543,8 @@ pub fn read_date(input: &str, today: NaiveDate) -> Option<When> {
                 _ => today.checked_sub_months(Months::new(n * 12))?,
             }
         }
-    } else if let Some(wd) = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"].iter().position(|w| first.starts_with(w)) {
-        let target = Weekday::try_from(wd as u8).ok()?;
-        let mut d = today + Duration::days(1);
-        while d.weekday() != target {
-            d += Duration::days(1);
-        }
-        d
+    } else if let Some(wd) = weekday(first) {
+        coming(today, wd)
     } else if let Ok(d) = first.parse::<NaiveDate>() {
         d
     } else if let Ok(d) = NaiveDate::parse_from_str(&format!("{}-{first}", today.year()), "%Y-%m-%d") {
@@ -2547,10 +2557,52 @@ pub fn read_date(input: &str, today: NaiveDate) -> Option<When> {
     Some((date, time, rep, warn))
 }
 
+/// "mon".."sun" (or any word starting with one, as `read_date` always took).
+fn weekday(w: &str) -> Option<Weekday> {
+    let i = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"].iter().position(|d| w.starts_with(d))?;
+    Weekday::try_from(i as u8).ok()
+}
+
+/// The first WD after TODAY (today+1..today+7).
+fn coming(today: NaiveDate, wd: Weekday) -> NaiveDate {
+    today + Duration::days((wd.num_days_from_monday() as i64 - today.weekday().num_days_from_monday() as i64 + 6).rem_euclid(7) + 1)
+}
+
+/// Leading relative words rewritten to what `read_date` reads, the rest kept: "in N day(s)|week(s)|
+/// month(s)|year(s)" -> "+N<unit>"; "next <weekday>" (the coming one + 7 days), "next week" (its first
+/// day), "next month" (the 1st), "eow"/"end of week", "eom"/"end of month" -> an ISO date.
+fn date_words(input: &str, today: NaiveDate, ws: Weekday) -> String {
+    let words: Vec<&str> = input.split_whitespace().collect();
+    let lower = input.to_lowercase();
+    let w: Vec<&str> = lower.split_whitespace().collect();
+    let week = today - Duration::days((today.weekday().num_days_from_monday() as i64 - ws.num_days_from_monday() as i64).rem_euclid(7));
+    let month = today.with_day(1).unwrap() + Months::new(1);
+    let (head, n) = match w.as_slice() {
+        ["in", n, unit, ..] if n.bytes().all(|b| b.is_ascii_digit()) => {
+            match ["day", "week", "month", "year"].iter().find(|u| *unit == **u || unit.strip_suffix('s') == Some(**u)) {
+                Some(u) => (format!("+{n}{}", &u[..1]), 3),
+                None => return input.to_string(),
+            }
+        }
+        ["next", "week", ..] => ((week + Duration::days(7)).to_string(), 2),
+        ["next", "month", ..] => (month.to_string(), 2),
+        ["next", d, ..] if weekday(d).is_some() => ((coming(today, weekday(d).unwrap()) + Duration::days(7)).to_string(), 2),
+        ["eow", ..] => ((week + Duration::days(6)).to_string(), 1),
+        ["end", "of", "week", ..] => ((week + Duration::days(6)).to_string(), 3),
+        ["eom", ..] => ((month - Duration::days(1)).to_string(), 1),
+        ["end", "of", "month", ..] => ((month - Duration::days(1)).to_string(), 3),
+        _ => return input.to_string(),
+    };
+    std::iter::once(head.as_str()).chain(words.into_iter().skip(n)).collect::<Vec<_>>().join(" ")
+}
+
 /// `read_date` for past days: a bare weekday name is the latest such day before today
 /// (a name equal to today's weekday is 7 days back), `yesterday` works, and a future date is rejected.
 pub fn read_past_date(input: &str, today: NaiveDate) -> Option<When> {
     let first = input.split_whitespace().next().unwrap_or("").to_lowercase();
+    if ["next", "in", "eow", "eom", "end"].contains(&first.as_str()) {
+        return None; // future words
+    }
     let input = if first == "yesterday" { input.to_lowercase().replacen("yesterday", "-1d", 1) } else { input.to_string() };
     let mut r = read_date(&input, today)?;
     if first.starts_with(|c: char| c.is_ascii_alphabetic()) && first != "today" && first != "tomorrow" && first != "yesterday" {
@@ -3871,6 +3923,44 @@ mod tests {
     }
 
     #[test]
+    fn relative_date_words() {
+        let t = d("2026-10-02"); // Friday
+        let r = |s: &str| read_date_ws(s, t, Weekday::Mon).map(|w| w.0);
+        assert_eq!(r("in 3 days"), Some(d("2026-10-05")));
+        assert_eq!(r("In 1 Day"), Some(d("2026-10-03")));
+        assert_eq!(r("in 2 weeks"), Some(d("2026-10-16")));
+        assert_eq!(r("in 1 month"), Some(d("2026-11-02")));
+        assert_eq!(r("in 1 year"), Some(d("2027-10-02")));
+        assert_eq!(r("in 0 days"), Some(t));
+        // "next fri" is the coming one + 7, also when today is Friday; a bare "fri" stays the coming one.
+        assert_eq!(r("next fri"), Some(d("2026-10-16")));
+        assert_eq!(r("fri"), Some(d("2026-10-09")));
+        assert_eq!(r("next monday"), Some(d("2026-10-12")));
+        assert_eq!(r("next week"), Some(d("2026-10-05")));
+        assert_eq!(r("next month"), Some(d("2026-11-01")));
+        assert_eq!(r("eow"), Some(d("2026-10-04")));
+        assert_eq!(r("end of week"), Some(d("2026-10-04")));
+        assert_eq!(r("eom"), Some(d("2026-10-31")));
+        assert_eq!(r("End of Month"), Some(d("2026-10-31")));
+        assert_eq!(read_date_ws("eom", d("2026-10-31"), Weekday::Mon).unwrap().0, d("2026-10-31"));
+        assert_eq!(read_date_ws("eom", d("2028-02-03"), Weekday::Mon).unwrap().0, d("2028-02-29"));
+        assert_eq!(read_date_ws("next month", d("2026-12-15"), Weekday::Mon).unwrap().0, d("2027-01-01"));
+        // The week start shifts "next week" and "eow".
+        assert_eq!(read_date_ws("next week", t, Weekday::Sun).unwrap().0, d("2026-10-04"));
+        assert_eq!(read_date_ws("eow", t, Weekday::Sun).unwrap().0, d("2026-10-03"));
+        assert_eq!(read_date_ws("eow", d("2026-10-04"), Weekday::Mon).unwrap().0, d("2026-10-04"));
+        // Time, repeater and warning still follow.
+        assert_eq!(read_date_ws("next fri 14:00 +1w -2d", t, Weekday::Mon), Some((d("2026-10-16"), Some("14:00".into()), Some("+1w".into()), Some("-2d".into()))));
+        assert_eq!(read_date_ws("in 3 days 9:00", t, Weekday::Mon).unwrap().1.as_deref(), Some("09:00"));
+        for bad in ["next", "next foo", "in 3", "in three days", "in 3 fortnights", "end of", "end of year", "eom x", "next fri foo"] {
+            assert_eq!(r(bad), None, "{bad}");
+        }
+        // A bare "month" keeps its old reading (it starts with "mon").
+        assert_eq!(r("month"), r("mon"));
+        assert_eq!(read_date("next fri", t).unwrap().0, d("2026-10-16"));
+    }
+
+    #[test]
     fn reads_past_dates() {
         let t = d("2026-10-05"); // Monday
         assert_eq!(read_past_date("fri", t).unwrap().0, d("2026-10-02"));
@@ -3882,6 +3972,9 @@ mod tests {
         assert_eq!(read_past_date("2026-10-05", t).unwrap().0, t);
         assert_eq!(read_past_date("2026-10-06", t), None);
         assert_eq!(read_past_date("tomorrow", t), None);
+        for future in ["next fri", "in 3 days", "eow", "eom", "end of month", "next week"] {
+            assert_eq!(read_past_date(future, t), None, "{future}");
+        }
     }
 
     #[test]
