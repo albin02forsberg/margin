@@ -389,7 +389,11 @@ event): `margin://open?file=projects/margin.org&line=42` opens a note by its pat
 the notes folder (`line` is optional and 1-based; absolute paths and `..` are refused), and
 `margin://open?id=…` opens the note or heading with that `:ID:`. Palette → *Note: copy
 margin:// link to heading at cursor* copies the second form (adding an `:ID:` when the
-heading has none). The scheme is registered by the installers (macOS app, deb, rpm, Windows);
+heading has none). `margin://capture?template=r&url=…&title=…&body=…` starts a capture
+from a bookmarklet or share script (fields are percent-encoded and capped at 8 KB): `template`
+is a template's key (unknown or missing shows the picker), `body` fills `%i`, `url` + `title`
+fill `%a` and any text prompt with "link" in its name (the default Reading list's
+`clip-link`); you still confirm the prompts. The scheme is registered by the installers (macOS app, deb, rpm, Windows);
 an AppImage registers it itself when it starts.
 
 ## Tasks (Today / Tasks views)

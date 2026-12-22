@@ -14,6 +14,7 @@
   import type { ChangeSet, ChangeSpec, EditorState } from "@codemirror/state";
   import * as ed from "$lib/editor";
   import { linkFor, asUrl, asWebUrl } from "$lib/weblink";
+  import { prefillAnswers, prefillTemplate, prefillVars, type Prefill } from "$lib/deepcapture";
   import { babelJob, resultsAt, cacheKey, resultsChange, inlineResult, resultsMode, resultsDrawer, resultsWrap, evalMode, resultsTable, tableOutput, resultsStatus, blockArgs, noteArgs, jobArgs, wrapCode, varsFor, valueCode, tangleFiles, runOrder, fileTarget, resultsFile, withFile, postJob } from "$lib/babel";
   import { svgs } from "$lib/diagram";
   import { accepted, changeLabel, hitKey, type Hit as ReplaceHit } from "$lib/replace";
@@ -623,9 +624,10 @@
 
   /** Files handed over on the command line (`margin note.org:12`); ones outside the notes dirs can't be loaded. */
   /** Files from the command line and margin:// links (`{id}` or a bad link's `{error}`, #1630). */
-  async function openPaths(fs: { path: string; line: number | null; ok: boolean; id?: string; error?: string }[]) {
+  async function openPaths(fs: { path: string; line: number | null; ok: boolean; id?: string; error?: string; capture?: Prefill }[]) {
     for (const f of fs) {
       if (f.error) flash(`⚠ ${f.error}`);
+      else if (f.capture) await capture(false, f.capture);
       else if (f.id) await openId(f.id);
       else if (f.ok) await openFile(f.path, f.line ?? undefined).catch((e) => flash(`⚠ ${e}`));
       else flash(`${niceName(f.path)} is outside your notes folder`);
@@ -2235,14 +2237,26 @@
     if (t) await fileTemplate(t);
   }
 
+  /** Quick capture: a task, or a template if there are any. HIDDEN: the window was hidden, so hide it again.
+   *  PRE (a margin://capture link): its template, else the picker, with the prefill kept. */
+  async function capture(hidden: boolean, pre?: Prefill) {
+    const tpls = await call<Tpl[]>("capture_templates");
+    const t: Tpl | "task" | null = (pre && prefillTemplate(tpls, pre)) || (tpls.length ? await pick({ prompt: "Capture", items: [{ label: "Task", detail: cfg.config.inbox, value: "task" }, ...tplItems(tpls)] }) : "task");
+    if (t === "task") await newTask();
+    else if (t) await fileTemplate(t, hidden, pre);
+    if (hidden) await getCurrentWindow().hide();
+  }
+
   /** Ask template BODY's prompts: %^{Name} as text (clip-link from the clipboard), %^t / %^T with the date picker
    *  (asked again while unreadable), %^g with the tag picker. Null when one is cancelled. */
-  async function askPrompts(body: string): Promise<Record<string, string> | null> {
+  async function askPrompts(body: string, pre?: Prefill): Promise<Record<string, string> | null> {
     const answers: Record<string, string> = {};
-    for (const p of await call<{ name: string; kind: string }[]>("template_prompts", { body })) {
+    const prompts = await call<{ name: string; kind: string }[]>("template_prompts", { body });
+    const given = pre ? prefillAnswers(prompts.filter((p) => p.kind === "text").map((p) => p.name), pre) : {};
+    for (const p of prompts) {
       let a: string | null;
       if (p.kind === "tags") a = (await pickTags([]))?.join(":") ?? null;
-      else if (p.kind === "text") a = p.name === "clip-link" ? await clipLink() : await ask(p.name);
+      else if (p.kind === "text") a = p.name in given ? await ask(p.name, given[p.name]) : p.name === "clip-link" ? await clipLink() : await ask(p.name);
       else while ((a = await datePick(p.kind === "date" ? "Date" : "Date and time", false, undefined, false)) != null && (await call<string>("date_preview", { input: a })).startsWith("✗"));
       if (a == null) return null;
       answers[p.name] = a;
@@ -2251,15 +2265,16 @@
   }
 
   /** File template T; HIDDEN (quick capture from a hidden window): don't open the file, just flash. */
-  async function fileTemplate(t: Tpl, hidden = false) {
+  async function fileTemplate(t: Tpl, hidden = false, pre?: Prefill) {
     const s = view.state.selection.main;
-    const selection = !hidden && inFile() ? view.state.sliceDoc(s.from, s.to) : "";
-    const answers = await askPrompts(t.body);
+    let selection = !hidden && inFile() ? view.state.sliceDoc(s.from, s.to) : "";
+    const answers = await askPrompts(t.body, pre);
     if (!answers) return;
     const path: string = await call("capture_path", { file: t.file || cfg.config.inbox });
     // %a / %f: where the capture started, read from the open buffer (no :ID: is added to it).
     const src = !hidden && inFile() ? tab.path! : "";
-    const link = src ? hereLink(path, src, view.state.doc.toString(), curLine0(), [...(kw().todo ?? []), ...(kw().done ?? [])]) : "";
+    let link = src ? hereLink(path, src, view.state.doc.toString(), curLine0(), [...(kw().todo ?? []), ...(kw().done ?? [])]) : "";
+    if (pre) ({ selection, link } = prefillVars(pre)); // a margin://capture link replaces where the capture started
     const file = src.split(/[\\/]/).pop() ?? "";
     let at = [0, 0];
     await recorded(() =>
@@ -4744,13 +4759,7 @@
     const unlistenIdle = listen<{ since: string; back: string }>("idle", (e) => act(() => idleReturn(e.payload)));
     // Quick capture (global shortcut or `margin --capture`): a task, or a template if there are any.
     // The payload says the window was hidden before, so hide it again.
-    const unlistenCapture = listen<boolean>("capture", (e) => act(async () => {
-      const tpls = await call<Tpl[]>("capture_templates");
-      const t: Tpl | "task" | null = tpls.length ? await pick({ prompt: "Capture", items: [{ label: "Task", detail: cfg.config.inbox, value: "task" }, ...tplItems(tpls)] }) : "task";
-      if (t === "task") await newTask();
-      else if (t) await fileTemplate(t, e.payload);
-      if (e.payload) await getCurrentWindow().hide();
-    }));
+    const unlistenCapture = listen<{ hidden: boolean }>("capture", (e) => act(() => capture(e.payload.hidden)));
     const unlistenOpenPath = listen<Parameters<typeof openPaths>[0]>("open-path", (e) => act(() => openPaths(e.payload)));
     // Dropped files (real paths from Tauri) are copied next to the note and linked where they land.
     const unlistenDrop = getCurrentWebview().onDragDropEvent((e) => {
