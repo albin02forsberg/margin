@@ -2543,24 +2543,26 @@ fn read_date_ws(input: &str, today: NaiveDate, ws: Weekday) -> Option<When> {
         today + Duration::days(1)
     } else if let Some(c) = rel.captures(first) {
         let n: u32 = c[2].parse().ok()?;
-        let unit = c[3].chars().next().unwrap_or('d');
-        if &c[1] == "+" {
-            add_interval(today, n, unit)
-        } else {
-            match unit {
-                'd' => today - Duration::days(n as i64),
-                'w' => today - Duration::weeks(n as i64),
-                'm' => today.checked_sub_months(Months::new(n))?,
-                _ => today.checked_sub_months(Months::new(n * 12))?,
+        let back = &c[1] == "-";
+        // Checked: a typo like "+99999999d" is no date (chrono would panic past year 262143).
+        match c[3].chars().next().unwrap_or('d') {
+            u @ ('d' | 'w') => {
+                let span = if u == 'd' { Duration::try_days(n as i64) } else { Duration::try_weeks(n as i64) }?;
+                if back { today.checked_sub_signed(span) } else { today.checked_add_signed(span) }?
+            }
+            u => {
+                let m = Months::new(if u == 'm' { n } else { n.checked_mul(12)? });
+                if back { today.checked_sub_months(m) } else { today.checked_add_months(m) }?
             }
         }
     } else if let Some(c) = Regex::new(r"^([+-])(\d*)([a-z]+)$").unwrap().captures(first).filter(|c| weekday(&c[3]).is_some()) {
         // org's "+2tue" (the 2nd Tuesday from today), "-wed" (the last Wednesday before today)
-        let (wd, n) = (weekday(&c[3])?, c[2].parse::<i64>().unwrap_or(1).max(1));
+        let n = if c[2].is_empty() { 1 } else { c[2].parse::<i64>().ok()?.max(1) };
+        let (wd, extra) = (weekday(&c[3])?, Duration::try_weeks(n - 1)?);
         if &c[1] == "+" {
-            coming(today, wd) + Duration::weeks(n - 1)
+            coming(today, wd).checked_add_signed(extra)?
         } else {
-            today - Duration::days((today.weekday().num_days_from_monday() as i64 - wd.num_days_from_monday() as i64 - 1).rem_euclid(7) + 1) - Duration::weeks(n - 1)
+            (today - Duration::days((today.weekday().num_days_from_monday() as i64 - wd.num_days_from_monday() as i64 - 1).rem_euclid(7) + 1)).checked_sub_signed(extra)?
         }
     } else if let Some(wd) = weekday(first) {
         coming(today, wd)
@@ -4078,6 +4080,13 @@ mod tests {
         assert_eq!(r("-2fri"), Some(d("2026-09-18")));
         assert_eq!(r("-fri"), Some(d("2026-09-25"))); // a week back when today is that day
         assert_eq!(r("+2d"), Some(d("2026-10-04")));
+        assert_eq!(r("-1w"), Some(d("2026-09-25")));
+        assert_eq!(r("+1y"), Some(d("2027-10-02")));
+        // A huge offset is no date rather than a chrono overflow panic (#1636).
+        for huge in ["+99999999d", "-99999999d", "-99999999w", "+99999999w", "+99999999tue", "-99999999wed", "+4294967295y", "-4294967295y", "+99999999999999999999tue", "in 99999999 days"] {
+            assert_eq!(r(huge), None, "{huge}");
+        }
+        assert_eq!(read_past_date("-99999999d", t), None);
         assert_eq!(r("friday"), Some(d("2026-10-09")));
         // A bare "month" keeps its old reading (it starts with "mon").
         assert_eq!(r("month"), r("mon"));
