@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { address, copyLines, moveLines, shiftLines, type LineEdit } from "./exlines.ts";
+import { address, copyLines, insertLines, moveLines, stripHeader, shiftLines, type LineEdit } from "./exlines.ts";
 
 /** Apply a LineEdit to the joined text. */
 const run = (lines: string[], e: LineEdit | string) => { if (typeof e === "string") return e; const t = lines.join("\n"); return t.slice(0, e.from) + e.insert + t.slice(e.to); };
@@ -29,6 +29,19 @@ test("shift keeps blank lines empty and stops at column 0", () => {
   assert.deepEqual(shiftLines(["a", "", " b"], 0, 2, 1, 2, "  "), ["    a", "", "     b"]);
   assert.deepEqual(shiftLines(["    a", " b", "\tc"], 0, 2, -1, 1, "  "), ["  a", "b", "c"]);
   assert.deepEqual(shiftLines(["a", "b"], 1, 1, -1, 3, "  "), ["a", "b"]);
+});
+test("insert below a line, at the top and at the end", () => {
+  assert.equal(run(L, insertLines(L, 2, ["x", "y"])), "a\nb\nx\ny\nc\nd\ne");
+  assert.equal(run(L, insertLines(L, 0, ["x"])), "x\na\nb\nc\nd\ne");
+  assert.equal(run(L, insertLines(L, 5, ["x"])), "a\nb\nc\nd\ne\nx");
+  assert.equal(insertLines(L, 2, ["x", "y"]).cursor, 3);
+});
+test("stripHeader drops the drawer and #+ lines, keeps the body", () => {
+  assert.deepEqual(stripHeader(":PROPERTIES:\n:ID: 1\n:END:\n#+title: T\n#+filetags: :a:\n\n* Head\ntext\n"), ["* Head", "text"]);
+  assert.deepEqual(stripHeader("#+title: T\nbody"), ["body"]);
+  assert.deepEqual(stripHeader("plain\n\nlast"), ["plain", "", "last"]);
+  assert.deepEqual(stripHeader(""), []);
+  assert.deepEqual(stripHeader("#+title: only\n"), []);
 });
 test("addresses", () => {
   const m = (c: string) => (c === "a" ? 2 : undefined);

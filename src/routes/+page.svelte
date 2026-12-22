@@ -454,6 +454,14 @@
     await beside(f);
   }
 
+  /** `:r NAME`: the text of the note NAME matches (as `:e`), from its open tab if it has one. */
+  async function readNote(name: string): Promise<string | null> {
+    const [files, titles] = await Promise.all([call<string[]>("list_files"), call<Record<string, string>>("note_titles")]);
+    const f = findNote(name, files, new Map(Object.entries(titles)), cfg.notes);
+    if (!f) return void flash(`No note matches “${name}”`), null;
+    return textOf(f);
+  }
+
   /** `:new [TITLE]`: create a note (asking for TITLE when there is none) and open it beside this one, in insert mode. */
   async function newSplit(title: string) {
     title ||= (await ask("New note title"))?.trim() ?? "";
@@ -4687,6 +4695,7 @@
       ed.hooks.snippets = () => cfg?.snippets ?? [];
       ed.hooks.ask = (name) => ask(name);
       ed.hooks.completions = completions;
+      ed.hooks.readNote = readNote;
       ed.hooks.split = (name) => exAct(() => splitNote(name));
       ed.hooks.newSplit = (title) => exAct(() => newSplit(title));
       ed.hooks.only = () => (key2 == null ? flash("Already only one window") : exAct(closeSplitSaved));

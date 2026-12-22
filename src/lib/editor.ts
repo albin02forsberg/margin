@@ -34,7 +34,7 @@ import { bibEditMatters, bibLine, bibliography, chip, citeAt, citeQuery, cites, 
 import { mentions, radio, radioEditMatters, type Radio } from "./radio";
 import { diagrams } from "./diagram";
 import { inlineForms } from "./babel";
-import { address, copyLines, moveLines, shiftLines, type LineEdit } from "./exlines";
+import { address, copyLines, insertLines, moveLines, shiftLines, stripHeader, type LineEdit } from "./exlines";
 export { directive as transcludeLine } from "./transclude";
 import { block, expandSnippet, snippetAt, snippetPrompts, type Snippet } from "./snippet";
 export type { Snippet } from "./snippet";
@@ -57,6 +57,8 @@ export const hooks = {
   alternate: () => {},
   /** `:e[!] [NAME]`: open the note NAME, or reload the current one from disk. */
   edit: (_name: string, _force: boolean) => {},
+  /** `:r NAME`: the text of the note NAME matches (open buffer first), null (after saying why) when none does. */
+  readNote: async (_name: string): Promise<string | null> => null,
   /** `:sp` / `:vs [NAME]`: open the note NAME (none: a picker) in the right pane. */
   split: (_name: string) => {},
   /** `:new` / `:vnew [TITLE]`: create a note and open it in the right pane. */
@@ -245,6 +247,19 @@ for (const [name, dir] of [[">", 1], ["<", -1]] as const) Vim.defineEx(name, nam
   const out = shiftLines(exLines(v), a, b, dir, n, v.state.facet(indentUnit));
   const from = v.state.doc.line(a + 1).from, to = v.state.doc.line(b + 1).to;
   v.dispatch({ changes: { from, to, insert: out.slice(a, b + 1).join("\n") }, selection: { anchor: from } });
+});
+// `:[N]r NAME` (#1646): insert the note NAME's text (without its file header) below line N, or above line 1 for `:0r`.
+// `:r !cmd` is refused, never run.
+Vim.defineEx("read", "r", async (cm: any, p: ExP) => {
+  const name = (p.argString ?? "").trim(), v: EditorView = cm.cm6;
+  if (!name) return say(cm, "Argument required");
+  if (name.startsWith("!")) return say(cm, "Shell commands are not supported");
+  const text = await hooks.readNote(name);
+  if (text == null) return;
+  const lines = stripHeader(text);
+  if (!lines.length) return say(cm, "Nothing to insert");
+  const dest = Math.min(v.state.doc.lines, Math.max(0, (p.lineEnd ?? p.line ?? cm.getCursor().line) + 1));
+  exApply(v, insertLines(exLines(v), dest, lines));
 });
 // `vim_init` (#1209): ex commands run like a vimrc on the first editor. A re-run first unmaps the previous run's
 // mappings (never mapclear: that drops gf/gt and the other app mappings too).
