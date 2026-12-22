@@ -390,6 +390,8 @@ describe("Margin", () => {
     await browser.pause(500); // the save message comes after the reload (the last test's may still show)
     const msg = await find(".status .msg", "Settings saved");
     assert.doesNotMatch(await msg.getText(), /shortcut/, "shortcut didn't register");
+    assert.equal(await msg.getAttribute("role"), "status"); // announced to screen readers (#1676)
+    assert.equal(await msg.getAttribute("aria-live"), "polite");
   });
 
   it("reloads the settings page when config.toml changes on disk", async () => {

@@ -194,6 +194,11 @@
 /* view enter (fade + 4px rise), for the containers views opt into */
 .view-in { animation: view-in 180ms var(--ease) backwards; } /* no fill after: a lingering transform would anchor fixed tooltips */
 @keyframes view-in { from { opacity: .01; transform: translateY(4px); } } /* not 0: WebDriver counts opacity 0 as hidden */
+/* forced colors (Windows high contrast): shadows and tinted backgrounds vanish, so mark selection with outlines */
+@media (forced-colors: active) {
+  .picker li[aria-selected="true"], [data-region="tabs"] .tab.cur, [data-region="nav"] .views button.on, [data-region="nav"] .set.on { outline: 2px solid Highlight; outline-offset: -2px; }
+  :focus-visible { outline: 2px solid Highlight; outline-offset: 1px; }
+}
 @media (prefers-reduced-motion: reduce) {
   .card, .chip, .pill { transition: none; }
   .card:hover { transform: none; }
