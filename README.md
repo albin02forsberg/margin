@@ -794,7 +794,8 @@ Vim keys everywhere. `:set number` / `:set relativenumber` (`nu` / `rnu`) show l
 
 ![A note with its local graph](docs/screenshots/graph.png)
 
-Dates accept `today`, `tomorrow`, `fri`, `+3d`, `-1w`, `12-24`,
+Dates accept `today`, `tomorrow`, `fri`, `+3d`, `-1w`, `12-24`, `15` (the
+next such day, rolling into the next year or month; the last one in past prompts),
 `2026-12-24 14:00`, and words: `in 3 days` / `in 2 weeks`, `next fri` (the
 Friday after the coming one), `next week` (its first day, per `week_start`),
 `next month` (the 1st), `eow` / `end of week`, `eom` / `end of month`, month
