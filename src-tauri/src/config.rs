@@ -39,6 +39,8 @@ pub struct Config {
     pub journal_template: String,
     /// Word goal for journal day files without a `#+WORDGOAL:`; 0 = none.
     pub journal_word_goal: u32,
+    /// Never-reviewed flashcards a day's reviews bring in (counted per machine); 0 = no limit.
+    pub drill_new_per_day: u32,
     /// Daily metrics offered by `Space n j` (stored upper-cased in the journal day's top drawer).
     pub metrics: Vec<String>,
     /// Where new tasks go by default, relative to notes_dir.
@@ -325,6 +327,7 @@ impl Default for Config {
             daily_dir: "daily".into(),
             journal_template: String::new(),
             journal_word_goal: 0,
+            drill_new_per_day: 20,
             metrics: v(&["mood", "energy", "sleep"]),
             inbox: "inbox.org".into(),
             log_done: true,
@@ -975,6 +978,7 @@ mod tests {
         let c: Config = toml::from_str(&toml::to_string(&Config::default()).unwrap()).unwrap();
         assert_eq!(c.templates.len(), 3);
         assert_eq!(c.journal_word_goal, 0);
+        assert_eq!(toml::from_str::<Config>("").unwrap().drill_new_per_day, 20);
         assert!(toml::from_str::<Config>("templates = []").unwrap().templates.is_empty());
         // Configs from before ai_backend keep using Ollama; ai_set's edit round-trips.
         assert_eq!(toml::from_str::<Config>("ai_model = \"m\"").unwrap().ai_backend, crate::ai::Backend::Ollama);
