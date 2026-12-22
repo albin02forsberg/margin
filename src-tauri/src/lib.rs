@@ -4079,7 +4079,7 @@ fn write_calendar(app: &AppHandle) {
 pub(crate) fn capture(app: &AppHandle) {
     let hidden = app.get_webview_window("main").is_some_and(|w| !w.is_visible().unwrap_or(true));
     tray::show(app);
-    let _ = app.emit("capture", hidden);
+    let _ = app.emit("capture", json!({ "hidden": hidden }));
 }
 
 /// Existing files named in ARGS (after the program name), as absolute paths with `..`/`.` folded
@@ -4119,7 +4119,12 @@ fn open_paths(app: &AppHandle, args: &[String], cwd: &Path) -> Vec<Value> {
 enum Deep {
     File(String, Option<u32>),
     Id(String),
+    /// `capture?[template=KEY][&url=][&title=][&body=]` (#1631): the capture flow with a prefill.
+    Capture { template: Option<String>, url: String, title: String, body: String },
 }
+
+/// Longest prefill field kept from a link (bytes, cut at a char boundary).
+const DEEP_CAP: usize = 8192;
 
 /// Percent-decodes S (`+` stays a plus); a stray `%` or a non-UTF-8 result is an error.
 fn pct_decode(s: &str) -> R<String> {
@@ -4141,7 +4146,24 @@ fn parse_deeplink(url: &str) -> R<Deep> {
     let rest = url.strip_prefix("margin://").ok_or_else(|| format!("not a margin:// link: {url}"))?;
     let rest = rest.split('#').next().unwrap_or_default();
     let (route, q) = rest.split_once('?').unwrap_or((rest, ""));
-    if route.trim_end_matches('/') != "open" {
+    let route = route.trim_end_matches('/');
+    if route == "capture" {
+        let (mut template, mut url, mut title, mut body) = (None, String::new(), String::new(), String::new());
+        for kv in q.split('&').filter(|s| !s.is_empty()) {
+            let (k, v) = kv.split_once('=').unwrap_or((kv, ""));
+            let mut v = pct_decode(v)?.replace("\r\n", "\n");
+            v.truncate((0..=DEEP_CAP).rev().find(|&i| v.is_char_boundary(i)).unwrap_or(0));
+            match k {
+                "template" if !v.is_empty() => template = Some(v),
+                "url" => url = v,
+                "title" => title = v,
+                "body" => body = v,
+                _ => {}
+            }
+        }
+        return Ok(Deep::Capture { template, url, title, body });
+    }
+    if route != "open" {
         return Err(format!("unknown margin:// link: {route}"));
     }
     let (mut file, mut line, mut id) = (None, None, None);
@@ -4167,6 +4189,7 @@ fn parse_deeplink(url: &str) -> R<Deep> {
 fn deeplink_target(notes: &Path, d: Deep) -> R<Value> {
     let (f, line) = match d {
         Deep::Id(id) => return Ok(json!({ "id": id })),
+        Deep::Capture { template, url, title, body } => return Ok(json!({ "capture": { "template": template, "url": url, "title": title, "body": body } })),
         Deep::File(f, line) => (f, line),
     };
     let rel = Path::new(&f);
@@ -5588,8 +5611,13 @@ mod tests {
         assert_eq!(parse_deeplink("margin://open?file=sub%2Fa%20b.org&line=3"), Ok(File("sub/a b.org".into(), Some(3))));
         assert_eq!(parse_deeplink("margin://open/?id=4f2a-%C3%A5#x"), Ok(Id("4f2a-å".into())));
         assert_eq!(parse_deeplink("margin://open?file=c++.org"), Ok(File("c++.org".into(), None)));
-        for bad in ["margin://open?file=a%2", "margin://open?file=a%zz", "margin://open?file=%FF", "margin://open?file=a&line=x", "margin://capture?title=x",
-            "margin://open", "margin://open?file=", "margin://open?file=a&id=b", "https://open?file=a"] {
+        assert_eq!(parse_deeplink("margin://capture?template=r&url=https%3A%2F%2Fa.b&title=T%20x&body=l1%0D%0Al2"),
+            Ok(Capture { template: Some("r".into()), url: "https://a.b".into(), title: "T x".into(), body: "l1\nl2".into() }));
+        assert_eq!(parse_deeplink("margin://capture"), Ok(Capture { template: None, url: "".into(), title: "".into(), body: "".into() }));
+        let Ok(Capture { body, .. }) = parse_deeplink(&format!("margin://capture?body={}", "å".repeat(9000))) else { panic!() };
+        assert_eq!(body.len(), 8192);
+        assert!(parse_deeplink("margin://capture?body=%zz").is_err());
+        for bad in ["margin://open?file=a%2", "margin://open?file=a%zz", "margin://open?file=%FF", "margin://open?file=a&line=x", "margin://open", "margin://open?file=", "margin://open?file=a&id=b", "https://open?file=a"] {
             assert!(parse_deeplink(bad).is_err(), "{bad}");
         }
         let d = std::env::temp_dir().join(format!("margin-deep-{}", std::process::id()));
