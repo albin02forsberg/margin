@@ -46,12 +46,17 @@ class Block extends WidgetType {
   ignoreEvent() { return true; }
 }
 
+const BEGIN = /^\s*#\+begin_/i, END = /^\s*#\+end_/i;
+/** Per line: true when it is outside any `#+begin_`/`#+end_` block (export leaves directives inside blocks literal; an unclosed block runs to the end). */
+export const outsideBlocks = (lines: string[]) => { let b = false; return lines.map((l) => (BEGIN.test(l) ? ((b = true), false) : END.test(l) ? ((b = false), false) : !b)); };
+
 /** The `#+TRANSCLUDE:` (`inc` false) and `#+INCLUDE:` (`inc` true; LINK is the file) lines of S. */
 const targets = (s: EditorState) => {
   const out: { to: number; link: string; props: string; inc: boolean }[] = [];
+  const ok = outsideBlocks(s.doc.toJSON());
   for (let i = 1; i <= s.doc.lines; i++) {
     const l = s.doc.line(i);
-    if (!l.text.includes("#+")) continue;
+    if (!ok[i - 1] || !l.text.includes("#+")) continue;
     const link = transcludeTarget(l.text), file = link ? null : includeFile(l.text);
     if (link) out.push({ to: l.to, link, props: transcludeProps(l.text), inc: false });
     else if (file) out.push({ to: l.to, link: `file:${file}`, props: includeProps(l.text), inc: true });
