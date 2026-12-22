@@ -108,8 +108,9 @@ export async function cacheKey(code: string, vars: Var[], args: Record<string, s
  *  instead, lines starting with `*` or `#+` comma-escaped (undone when read back); ignored when appending.
  *  HASH (`:cache yes`) writes `#+RESULTS[hash]:`; on append it replaces the old head's hash. TABLE: OUTPUT is an org
  *  table (`tableOutput`), written as it is; appended to a table (or empty result) it adds rows, to anything else `: ` lines.
+ *  HEADER (`:var` gave the block a header row, which `tableOutput` re-adds): a first row repeating a headed old table's header is dropped.
  *  LINK (`:results file`): the result is `[[file:LINK]]` instead of OUTPUT; a file result is one link, so it always replaces. */
-export function resultsChange(text: string, src: Pick<Src, "indent" | "end">, output: string, name = "", append = false, wrap?: string, hash = "", table = false, link = ""): { from: number; to: number; insert: string } {
+export function resultsChange(text: string, src: Pick<Src, "indent" | "end">, output: string, name = "", append = false, wrap?: string, hash = "", table = false, link = "", header = false): { from: number; to: number; insert: string } {
   const r = resultsAt(text, src.end), tbl = table && (!append || !r || r.empty || /^\s*\|/.test(r.body));
   if (link) {
     const res = `${src.indent}#+RESULTS${hash ? `[${hash}]` : ""}:${name ? " " + name : ""}\n${src.indent}[[file:${link}]]`;
@@ -124,7 +125,8 @@ export function resultsChange(text: string, src: Pick<Src, "indent" | "end">, ou
     const head = hash ? r.head.replace(/#\+RESULTS(\[[^\]]*\])?:/i, `#+RESULTS${tag}:`) : r.head, hl = r.from + r.head.length;
     if (tbl && !r.empty && !r.colon && body) {
       const old = r.body.split("\n").map((l) => l.trim()), add = body.split("\n").map((l) => l.trim());
-      if (cells(add[0])?.join("|") === cells(old[0])?.join("|")) add.splice(0, cells(add[1] ?? "") === null ? 2 : 1);
+      const h = cells(add[0]);
+      if (header && h && h.join("|") === cells(old[0])?.join("|") && cells(old[1] ?? "") === null) add.splice(0, cells(add[1] ?? "") === null ? 2 : 1);
       return { from: r.from, to: r.to, insert: head + "\n" + align([...old, ...add].map((l) => src.indent + l)).join("\n") };
     }
     if (r.colon || r.empty || tbl) return head === r.head ? { from: r.to, to: r.to, insert: lns } : { from: r.from, to: r.to, insert: head + text.slice(hl, r.to) + lns };

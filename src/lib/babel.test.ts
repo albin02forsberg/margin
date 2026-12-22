@@ -70,10 +70,15 @@ test("append to a drawer, table or empty result keeps order in one #+RESULTS:", 
 });
 
 test("append to a table result realigns it and drops a repeated header", () => {
-  const ap = (t: string, o: string, ind = "") => ((c) => t.slice(0, c.from) + c.insert + t.slice(c.to))(resultsChange(t, { ...srcAt(t, 5)!, indent: ind }, o, "", true, undefined, "", true));
+  const ap = (t: string, o: string, ind = "", hd = true) => ((c) => t.slice(0, c.from) + c.insert + t.slice(c.to))(resultsChange(t, { ...srcAt(t, 5)!, indent: ind }, o, "", true, undefined, "", true, "", hd));
   const src = "#+begin_src sh\nx\n#+end_src\n\n";
   assert.equal(ap(src + "#+RESULTS:\n| a | b |\n|---+---|\n| 1 | 2 |\nafter", "| a | b |\n|---+---|\n| 100 | 2 |"), src + "#+RESULTS:\n|   a | b |\n|-----+---|\n|   1 | 2 |\n| 100 | 2 |\nafter");
   assert.equal(ap(src + "#+RESULTS:\n| 1 |\n", "| 22 |"), src + "#+RESULTS:\n|  1 |\n| 22 |\n");
+  const h = src + "#+RESULTS:\n| a | b |\n|---+---|\n| 1 | 2 |\n";
+  assert.equal(ap(h, "| a | b |\n| 3 | 4 |", "", false), src + "#+RESULTS:\n| a | b |\n|---+---|\n| 1 | 2 |\n| a | b |\n| 3 | 4 |\n", "no header var: rows kept");
+  assert.equal(ap(src + "#+RESULTS:\n| ok |\n", "| ok |"), src + "#+RESULTS:\n| ok |\n| ok |\n", "headerless table keeps a repeated row");
+  assert.equal(ap(src + "#+RESULTS:\n| 1 | 2 |\n", "| 1 | 2 |"), src + "#+RESULTS:\n| 1 | 2 |\n| 1 | 2 |\n");
+  assert.equal(ap(src + "#+RESULTS:\n|---|\n", "|---|"), src + "#+RESULTS:\n|---|\n|---|\n", "rule rows kept");
 });
 
 test(":cache yes writes #+RESULTS[hash]:, resultsAt reads it back, append keeps the name and takes the new hash", () => {
