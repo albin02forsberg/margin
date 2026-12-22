@@ -3275,9 +3275,9 @@
     if (open) await openFile(join(cfg.notes, open));
   }
 
-  /** A todo.txt / Todoist CSV task list as a new note `imported/<name>.org` (#1677): counts first, source only read. */
+  /** A todo.txt / Todoist CSV / Taskwarrior JSON task list as a new note `imported/<name>.org` (#1677, #1681): counts first, source only read. */
   async function taskImport() {
-    const path = await askPath("Tasks to import", "a todo.txt file or a Todoist project .csv export · ~/ for home");
+    const path = await askPath("Tasks to import", "a todo.txt file, a Todoist project .csv export or a Taskwarrior `task export` .json · ~/ for home");
     if (!path?.trim()) return;
     type Summary = { format: string; tasks: number; done: number; dated: number; priorities: number; skipped: number; file: string };
     const p = await call<Summary>("task_import", { path, dry: true });
@@ -4192,7 +4192,7 @@
     { label: "Notes: replace text in all notes (preview first)…", leader: "n S", run: replaceInNotes },
     { label: "Notes: import a Markdown/Obsidian folder (preview first)…", run: mdImport },
     { label: "Notes: import Kindle / Readwise highlights (one note per book, preview first)…", leader: "n I", run: highlightsImport },
-    { label: "Tasks: import from todo.txt / Todoist CSV (preview first)…", run: taskImport },
+    { label: "Tasks: import from todo.txt / Todoist CSV / Taskwarrior JSON (preview first)…", run: taskImport },
     { label: "Tags: undo a rename or text replace (notes put back)…", run: undoTagRename },
     { label: "People: a person's open tasks and mentions (@name)…", leader: "n @", run: () => personView() },
     { label: "Flashcards: review a deck (due :drill: headings)…", leader: "n d", run: reviewDrill },
