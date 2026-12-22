@@ -14,7 +14,7 @@
   import type { ChangeSet, ChangeSpec, EditorState } from "@codemirror/state";
   import * as ed from "$lib/editor";
   import { linkFor, asUrl, asWebUrl } from "$lib/weblink";
-  import { babelJob, resultsAt, cacheKey, resultsChange, inlineResult, resultsMode, evalMode, resultsTable, tableOutput, resultsStatus, blockArgs, jobArgs, wrapCode, varsFor, valueCode, tangleFiles, runOrder, fileTarget, withFile } from "$lib/babel";
+  import { babelJob, resultsAt, cacheKey, resultsChange, inlineResult, resultsMode, resultsDrawer, resultsWrap, evalMode, resultsTable, tableOutput, resultsStatus, blockArgs, jobArgs, wrapCode, varsFor, valueCode, tangleFiles, runOrder, fileTarget, withFile } from "$lib/babel";
   import { svgs } from "$lib/diagram";
   import { accepted, changeLabel, hitKey, type Hit as ReplaceHit } from "$lib/replace";
   import { affectsBibKeywords, bibKeywords, citeText, type BibEntry } from "$lib/cite";
@@ -1723,7 +1723,7 @@
       const t = table && r.exit === 0 && !fp ? tableOutput(r.output, now.header) : null; // anything else stays `: ` lines
       const link = r.exit === 0 && typeof ft === "string" ? ft : ""; // a failed run writes its output instead
       // Inline: one line after the form (no :wrap, table or append), else #+RESULTS: under the block / #+CALL: line.
-      view.dispatch({ changes: now.inline ? inlineResult(view.state.doc.toString(), now.inline, r.output) : resultsChange(view.state.doc.toString(), now.at, t ?? r.output, now.name, mode === "append", blockArgs(view.state.doc.toString(), now.src).wrap, r.exit === 0 ? hash : "", t != null, link, now.header != null) });
+      view.dispatch({ changes: now.inline ? inlineResult(view.state.doc.toString(), now.inline, r.output) : resultsChange(view.state.doc.toString(), now.at, t ?? r.output, now.name, mode === "append", resultsWrap(blockArgs(view.state.doc.toString(), now.src)), r.exit === 0 ? hash : "", t != null, link, now.header != null, resultsDrawer(blockArgs(view.state.doc.toString(), now.src))) });
       if (r.exit !== 0) return fail(`⚠ ${dep ? `“${run.name}”` : "The block"} ${r.exit == null ? "was stopped" : `exited with ${r.exit}`}.`);
       const made = !link || (await call<{ exists: boolean }>("babel_file", { note: path, rel: link }).then((f) => f.exists, () => false));
       flash(pre + (made ? (now.inline && /\n\s*\S/.test(r.output.trim()) ? "Ran it; only the first output line fits inline." : "Ran the block.") : `⚠ Ran the block, but it didn't make ${link}.`));
