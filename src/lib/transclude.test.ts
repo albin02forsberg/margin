@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { directive, includeFile, includeProps, transcludeProps, transcludeTarget } from "./transclude.ts";
+import { directive, includeFile, includeProps, transcludeProps, outsideBlocks, transcludeTarget } from "./transclude.ts";
 
 test("transcludeTarget reads the #+TRANSCLUDE: link, any case, with or without a description", () => {
   assert.equal(transcludeTarget("#+TRANSCLUDE: [[file:x.org::*Agenda]]"), "file:x.org::*Agenda");
@@ -26,4 +26,11 @@ test("includeFile/includeProps read an #+INCLUDE: line, path quoted or bare (#16
   assert.equal(includeProps("#+include: notes.txt"), "");
   assert.equal(includeFile("#+INCLUDE:"), null);
   assert.equal(includeFile('text #+INCLUDE: "x"'), null);
+});
+
+test("outsideBlocks skips lines inside #+begin_/#+end_ blocks (as export does); an unclosed block runs to the end", () => {
+  const t = "#+TRANSCLUDE: [[a]]";
+  assert.deepEqual(outsideBlocks([t, "#+BEGIN_SRC org", t, "#+end_src", t]), [true, false, false, false, true]);
+  assert.deepEqual(outsideBlocks(["#+begin_example", t, "#+END_EXAMPLE", "#+begin_quote", t]), [false, false, false, false, false]);
+  assert.deepEqual(outsideBlocks([t]), [true]);
 });
