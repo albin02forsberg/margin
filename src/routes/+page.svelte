@@ -14,7 +14,7 @@
   import type { ChangeSet, ChangeSpec, EditorState } from "@codemirror/state";
   import * as ed from "$lib/editor";
   import { linkFor, asUrl, asWebUrl } from "$lib/weblink";
-  import { babelJob, resultsAt, cacheKey, resultsChange, inlineResult, resultsMode, resultsDrawer, resultsWrap, evalMode, resultsTable, tableOutput, resultsStatus, blockArgs, jobArgs, wrapCode, varsFor, valueCode, tangleFiles, runOrder, fileTarget, resultsFile, withFile } from "$lib/babel";
+  import { babelJob, resultsAt, cacheKey, resultsChange, inlineResult, resultsMode, resultsDrawer, resultsWrap, evalMode, resultsTable, tableOutput, resultsStatus, blockArgs, jobArgs, wrapCode, varsFor, valueCode, tangleFiles, runOrder, fileTarget, resultsFile, withFile, postJob } from "$lib/babel";
   import { svgs } from "$lib/diagram";
   import { accepted, changeLabel, hitKey, type Hit as ReplaceHit } from "$lib/replace";
   import { affectsBibKeywords, bibKeywords, citeText, type BibEntry } from "$lib/cite";
@@ -1669,6 +1669,20 @@
     return runAt(pos);
   }
 
+  /** Whether LANG is listed under “Run code blocks” (babel_languages). */
+  const langOk = (lang: string) => ((cfg.config.babel_languages ?? []) as string[]).some((l) => l.trim().toLowerCase() === lang.toLowerCase());
+
+  /** Asks before running CODE (WHAT: how the prompt names it, DIR: its :dir, STDIN: its input) unless KEY was agreed
+   *  this session; :eval query (EV) always asks and is never remembered. False: cancelled. */
+  async function agreed(path: string, key: string, what: string, dir: string, code: string, stdin: string | undefined, ev: string): Promise<boolean> {
+    if (ev !== "query" && babelOk.has(key)) return true;
+    const go = await pick({ prompt: `Run ${what} in ${path.replace(/[\\/][^\\/]*$/, "")}${dir ? "/" + dir : ""}? It runs as you, with a 10 s limit:`, body: (code || "(empty)") + (stdin != null ? `\n\n― its input (:stdin) ―\n${stdin}` : ""), items: [{ label: "Run", value: true }, { label: "Cancel", value: false }] });
+    view.focus();
+    if (go !== true) return false;
+    if (ev !== "query") babelOk.add(key);
+    return true;
+  }
+
   /** Run the block or #+CALL: line at POS() (only languages in babel_languages) with its `:var`s and put its output
    *  in the #+RESULTS: under it, one undo step. A `:var` naming a block without results runs that block first. POS is
    *  asked again after the run, so a batch re-finds its block by index. BATCH (run all): LABEL prefixes messages,
@@ -1687,7 +1701,7 @@
       const args = jobArgs(view.state.doc.toString(), run), ev = evalMode(args);
       if (ev === "no") return batch && !dep ? "skipped" : fail(`${dep ? `“${run.name}”` : "This block"} has :eval no, so it doesn't run.`);
       if (lang === "mermaid") return fail("Mermaid blocks don't run: the diagram shows under the block.");
-      if (!((cfg.config.babel_languages ?? []) as string[]).some((l) => l.trim().toLowerCase() === lang))
+      if (!langOk(lang))
         return fail(`${src.lang ? `${src.lang} blocks` : "Blocks without a language"} don't run: list ${lang || "sh"} under “Run code blocks” in Settings (Space f c).`);
       const dir = args.dir?.trim() ?? "";
       const table = resultsTable(args) || run.header != null; // :results table, or a :var table's header to put back
@@ -1701,14 +1715,27 @@
       const cache = args.cache?.trim().toLowerCase() === "yes" && run.at === src && !run.inline && (dep || !["silent", "none"].includes(resultsMode(args)));
       const old = cache ? resultsAt(view.state.doc.toString(), src.end)?.hash : undefined, hash = cache ? await cacheKey(run.code, run.vars, args, run.stdin) : "";
       if (cache && !dep && old === hash) { flash(pre + "Cached (unchanged)."); return "cached"; }
-      if (ev === "query" || !babelOk.has(key)) { // :eval query always asks, and is never remembered
-        const go = await pick({ prompt: `Run ${what} in ${path.replace(/[\\/][^\\/]*$/, "")}${dir ? "/" + dir : ""}? It runs as you, with a 10 s limit:`, body: (code || "(empty)") + (run.stdin != null ? `\n\n― its input (:stdin) ―\n${run.stdin}` : ""), items: [{ label: "Run", value: true }, { label: "Cancel", value: false }] });
-        view.focus();
-        if (go !== true) return batch ? fail("cancelled; stopped.") : "failed";
-        if (ev !== "query") babelOk.add(key);
-      }
+      if (!(await agreed(path, key, what, dir, code, run.stdin, ev))) return batch ? fail("cancelled; stopped.") : "failed";
       flash(`${pre}Running ${dep ? `“${run.name}”` : `the ${src.lang} block`}…`);
       const r = await call<{ output: string; exit: number | null }>("babel_run", { note: path, dir, lang: src.lang, code, stdin: run.stdin ?? null });
+      // :post NAME(x=*this*): NAME runs on the result (then its own :post), and its output is the result; when one
+      // can't run, fails or is cancelled, the result before it is written (no cache hash) and the error shows.
+      let postErr = "";
+      for (let a = args, chain = run.name ? [run.name] : []; r.exit === 0 && a.post?.trim(); ) {
+        const pj = postJob(view.state.doc.toString(), a.post, table ? tableOutput(r.output, run.header) ?? r.output : r.output, chain, path.replace(/[\\/][^\\/]*$/, ""));
+        if ("error" in pj) { postErr = pj.error; break; }
+        const pa = jobArgs(view.state.doc.toString(), pj), pev = evalMode(pa), pd = pa.dir?.trim() ?? "", pb = wrapCode(pj.code, pa), who = `:post “${pj.name}”`;
+        const no = pev === "no" ? "has :eval no" : !langOk(pj.src.lang) ? `is ${pj.src.lang || "no"} code, not listed under “Run code blocks” in Settings` : "";
+        if (no) { postErr = `${who} ${no}; the result is the block's own.`; break; }
+        const pc = valueCode(pj.src.lang, pb, pa.results, varsFor(pj.src.lang, pj.vars), resultsTable(pa));
+        if (!(await agreed(path, `${path}\n${pj.src.lang.toLowerCase()}\n${pd}\n${pb}`, `${who} on the result`, pd, pc, pj.stdin, pev))) { postErr = `${who} cancelled; the result is the block's own.`; break; }
+        flash(`${pre}Running ${who}…`);
+        const pr = await call<{ output: string; exit: number | null }>("babel_run", { note: path, dir: pd, lang: pj.src.lang, code: pc, stdin: pj.stdin ?? null });
+        if (pr.exit !== 0) { postErr = `${who} ${pr.exit == null ? "was stopped" : `exited with ${pr.exit}`}; the result is the block's own.`; break; }
+        r.output = pr.output;
+        a = pa;
+        chain = [...chain, pj.name];
+      }
       // Edited or switched away while it ran: only write when POS still asks for the same run.
       const again = tab?.path === path ? at() : null, now = again && ("need" in again ? again.need : "src" in again ? again : null);
       if (!now || now.code !== run.code || now.src.lang !== src.lang || now.name !== run.name || varsFor(src.lang, now.vars) !== varsFor(src.lang, run.vars) || now.stdin !== run.stdin)
@@ -1717,6 +1744,7 @@
       // :results silent / none leave the note alone (a dependency always writes, or :var could never read it).
       const mode = dep ? "replace" : resultsMode(jobArgs(view.state.doc.toString(), now));
       if (mode === "silent" || mode === "none") {
+        if (postErr) return fail("⚠ " + postErr);
         flash(pre + resultsStatus(mode, r.exit, r.output));
         return r.exit === 0 ? "ran" : "failed";
       }
@@ -1727,8 +1755,9 @@
       const t = table && r.exit === 0 && !fp ? tableOutput(r.output, now.header) : null; // anything else stays `: ` lines
       const link = r.exit === 0 && typeof ft === "string" ? ft : ""; // a failed run writes its output instead
       // Inline: one line after the form (no :wrap, table or append), else #+RESULTS: under the block / #+CALL: line.
-      view.dispatch({ changes: now.inline ? inlineResult(view.state.doc.toString(), now.inline, r.output, link) : resultsChange(view.state.doc.toString(), now.at, t ?? r.output, now.name, mode === "append", resultsWrap(blockArgs(view.state.doc.toString(), now.src)), r.exit === 0 ? hash : "", t != null, link, now.header != null, resultsDrawer(blockArgs(view.state.doc.toString(), now.src))) });
+      view.dispatch({ changes: now.inline ? inlineResult(view.state.doc.toString(), now.inline, r.output, link) : resultsChange(view.state.doc.toString(), now.at, t ?? r.output, now.name, mode === "append", resultsWrap(blockArgs(view.state.doc.toString(), now.src)), r.exit === 0 && !postErr ? hash : "", t != null, link, now.header != null, resultsDrawer(blockArgs(view.state.doc.toString(), now.src))) });
       if (r.exit !== 0) return fail(`⚠ ${dep ? `“${run.name}”` : "The block"} ${r.exit == null ? "was stopped" : `exited with ${r.exit}`}.`);
+      if (postErr) return fail("⚠ " + postErr);
       const made = !link || (await call<{ exists: boolean }>("babel_file", { note: path, rel: link }).then((f) => f.exists, () => false));
       flash(pre + (made ? (now.inline && !link && /\n\s*\S/.test(r.output.trim()) ? "Ran it; only the first output line fits inline." : "Ran the block.") : `⚠ Ran the block, but it didn't make ${link}.`));
     }

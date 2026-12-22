@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { srcAt, srcBlocks, resultsChange, diagramKey, headerArgs, tangleFiles, parseVars, named, callAt, babelJob, tableInput, shellVars, varsFor, valueCode, blockArgs, fileArgs, expandNoweb, resultsMode, resultsDrawer, resultsWrap, evalMode, wrapCode, resultsStatus, resultsAt, cacheKey, tableOutput, resultsTable, runOrder, fileTarget, resultsFile, withFile, inlineForms, inlineAt, inlineResult, jobArgs, type Tangled, type Job } from "./babel.ts";
+import { srcAt, srcBlocks, resultsChange, diagramKey, headerArgs, tangleFiles, parseVars, named, callAt, babelJob, tableInput, shellVars, varsFor, valueCode, blockArgs, fileArgs, expandNoweb, resultsMode, resultsDrawer, resultsWrap, evalMode, wrapCode, resultsStatus, resultsAt, cacheKey, tableOutput, resultsTable, runOrder, fileTarget, resultsFile, withFile, inlineForms, inlineAt, inlineResult, jobArgs, postJob, type Tangled, type Job } from "./babel.ts";
 import { execFileSync } from "node:child_process";
 
 test("headerArgs reads :key value pairs, quoted values and bare keys", () => {
@@ -357,6 +357,22 @@ test("babelJob reports unknown names, cycles and dependency chains without runni
   assert.equal(need(babelJob("#+CALL: a()\n" + a + b + c, 3)), "c");
   assert.deepEqual(babelJob(blk("a", "x=b") + blk("b", "y=c") + blk("c", "z=a"), 20), { error: ":var z=a is a cycle (a → b → c → a); nothing ran." });
   assert.deepEqual(babelJob(blk("a", "1x=2"), 20), { error: ":var 1x: not a shell variable name." });
+});
+
+test(":post NAME(x=*this*) runs NAME on the result: *this* is the result, other args over its :vars", () => {
+  const up = "#+NAME: up\n#+begin_src sh :var data=\"\" n=1\necho \"$data\" | tr a-z A-Z\n#+end_src\n";
+  const j = postJob(up, "up(data=*this*, n=2)", "hi\nthere\n", ["me"]) as Job;
+  assert.equal(j.name, "up");
+  assert.deepEqual(j.vars, [["n", "2", "num"], ["data", "hi\nthere", "str"]]);
+  assert.deepEqual((postJob(up, "up(*this*)", "42", []) as Job).vars, [["data", "", "str"], ["n", "1", "num"], ["this", "42", "num"]], "bare *this* binds this; a number is a number");
+  assert.deepEqual((postJob(up, "up", "x", []) as Job).vars, [["data", "", "str"], ["n", "1", "num"]], "no args: its own :vars");
+  const tbl = "| a | b |\n|---+---|\n| 1 | 2 |";
+  assert.deepEqual((postJob(up, "up(data=*this*)", tbl + "\n", []) as Job).vars.find(([k]) => k === "data"), ["data", "| 1 | 2 |", "ref", "| a | b |"], "a table is a table :var, header split off");
+  assert.deepEqual(postJob(up, "ghost(x=*this*)", "", []), { error: ":post ghost: no code block named “ghost” in this note; the result is the block's own." });
+  assert.deepEqual(postJob(up, "up(data=*this*)", "", ["me", "up"]), { error: ":post up is a cycle (me → up → up); the result is the block's own." });
+  assert.deepEqual(postJob(up, "up(data=nope)", "", []), { error: ":var data=nope: no #+NAME: nope in this note; the result is the block's own." });
+  const dep = up.replace(":var data", ":var m=gen data") + "\n#+NAME: gen\n#+begin_src sh\necho 1\n#+end_src\n";
+  assert.deepEqual(postJob(dep, "up(data=*this*)", "", []), { error: ":post up: “gen” has no results yet; run it first. The result is the block's own." });
 });
 
 test(":stdin NAME feeds the named results as the block's input, resolved like a :var", () => {
