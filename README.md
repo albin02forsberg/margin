@@ -797,7 +797,9 @@ Vim keys everywhere. `:set number` / `:set relativenumber` (`nu` / `rnu`) show l
 Dates accept `today`, `tomorrow`, `fri`, `+3d`, `-1w`, `12-24`,
 `2026-12-24 14:00`, and words: `in 3 days` / `in 2 weeks`, `next fri` (the
 Friday after the coming one), `next week` (its first day, per `week_start`),
-`next month` (the 1st), `eow` / `end of week`, `eom` / `end of month`; the input
+`next month` (the 1st), `eow` / `end of week`, `eom` / `end of month`, month
+names (`jun 5`, `5 june 2027`; without a year the next one, or the last one in
+past prompts) and 12-hour times (`3pm`, `fri 3:30 pm`, `9am-10:30am`, `noon`); the input
 shows what it understood. A repeater after the
 date (and time) makes the task repeat, as in org: `fri +1w` (every week),
 `mon 09:00 ++1w` (every week, catching up), `today .+1d` (a day after each
@@ -1062,7 +1064,7 @@ last; `:limit` caps the rows (default 50, at most 500); `:cols` defaults to `ITE
 Archived headings are skipped. Emacs-only options (`:id`, `:hlines`, …) leave the block alone.
 `Space t j` (or `j` in the Time view) clocks in on the last stopped session's project and task again (Emacs's org-clock-in-last); on a break use `Space t r`.
 `Space t !` interrupts the running clock (a call, a colleague): pick the interruption's project (Enter takes "Interruption", added to your projects on first use) and it clocks in on that. However you then stop the interruption, a prompt offers to resume the previous project and task (Enter accepts). Interrupt again during one and they resume in order. The list lives in memory only, so a restart or a profile switch drops it.
-`Space t a` ("I started earlier") and `Space t O` ("I stopped earlier", for when you forgot to stop) take minutes ago (`25`) or a time (`14:05`). A start can't move before the previous session's end.
+`Space t a` ("I started earlier") and `Space t O` ("I stopped earlier", for when you forgot to stop) take minutes ago (`25`) or a time (`14:05`, `2pm`). A start can't move before the previous session's end.
 
 `Space t n` (or `n` in the Time view) logs a finished session after the fact: pick a day (Today, Yesterday, the last days by name, or type `fri`, `-2d`, `2026-10-12`; a weekday name means its most recent past occurrence), a start and end (`09:00`), a project and a note. It must not overlap logged time, reach into the future or cross midnight.
 `Space t w` says when to leave today: the time today's expected hours (less time

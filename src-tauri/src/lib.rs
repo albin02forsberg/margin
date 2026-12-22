@@ -5404,7 +5404,8 @@ mod tests {
         assert_eq!(date_preview_at("fri", t, false), "Friday 16 October 2026");
         assert_eq!(date_preview_at("fri 14:00", t, false), "Friday 16 October 2026, 14:00");
         assert_eq!(date_preview_at("soon", t, false), "✗ can't read this date");
-        assert_eq!(date_preview_at("fri 2pm", t, false), "✗ can't read this date");
+        assert_eq!(date_preview_at("fri 2pm", t, false), "Friday 16 October 2026, 14:00");
+        assert_eq!(date_preview_at("fri 2px", t, false), "✗ can't read this date");
         assert_eq!(date_preview_at("fri +1w", t, false), "Friday 16 October 2026, every week");
         assert_eq!(date_preview_at("fri 9:00 ++2d", t, false), "Friday 16 October 2026, 09:00, every 2 days, catching up");
         assert_eq!(date_preview_at("today .+1m", t, false), "Monday 12 October 2026, 1 month after done");

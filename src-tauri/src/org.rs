@@ -2513,7 +2513,7 @@ fn read_date_ws(input: &str, today: NaiveDate, ws: Weekday) -> Option<When> {
     let first = parts.next().unwrap_or("").to_lowercase();
     let mut first = first.as_str();
     let (mut time, mut rep, mut warn) = (None, None, None);
-    if first.contains(':') {
+    if first.contains(':') || norm_time(first).is_some() {
         time = Some(norm_time(first)?);
         first = "";
     }
@@ -2568,44 +2568,96 @@ fn coming(today: NaiveDate, wd: Weekday) -> NaiveDate {
     today + Duration::days((wd.num_days_from_monday() as i64 - today.weekday().num_days_from_monday() as i64 + 6).rem_euclid(7) + 1)
 }
 
-/// Leading relative words rewritten to what `read_date` reads, the rest kept: "in N day(s)|week(s)|
+/// Leading words rewritten to what `read_date` reads, the rest kept: "in N day(s)|week(s)|
 /// month(s)|year(s)" -> "+N<unit>"; "next <weekday>" (the coming one + 7 days), "next week" (its first
-/// day), "next month" (the 1st), "eow"/"end of week", "eom"/"end of month" -> an ISO date.
+/// day), "next month" (the 1st), "eow"/"end of week", "eom"/"end of month", "jun 5"/"5 june 2027"
+/// (no year: the next one on or after today) -> an ISO date. "3 pm" is joined to "3pm" anywhere.
 fn date_words(input: &str, today: NaiveDate, ws: Weekday) -> String {
-    let words: Vec<&str> = input.split_whitespace().collect();
-    let lower = input.to_lowercase();
-    let w: Vec<&str> = lower.split_whitespace().collect();
+    let mut words: Vec<String> = vec![];
+    for x in input.split_whitespace() {
+        match words.last_mut() {
+            Some(p) if ["am", "pm"].contains(&x.to_lowercase().as_str()) && TIME12.is_match(p) => p.push_str(x),
+            _ => words.push(x.to_string()),
+        }
+    }
+    let lower: Vec<String> = words.iter().map(|x| x.to_lowercase()).collect();
+    let w: Vec<&str> = lower.iter().map(String::as_str).collect();
     let week = today - Duration::days((today.weekday().num_days_from_monday() as i64 - ws.num_days_from_monday() as i64).rem_euclid(7));
     let month = today.with_day(1).unwrap() + Months::new(1);
-    let (head, n) = match w.as_slice() {
-        ["in", n, unit, ..] if n.bytes().all(|b| b.is_ascii_digit()) => {
-            match ["day", "week", "month", "year"].iter().find(|u| *unit == **u || unit.strip_suffix('s') == Some(**u)) {
-                Some(u) => (format!("+{n}{}", &u[..1]), 3),
-                None => return input.to_string(),
-            }
+    let (head, n) = if let Some((m, d, y, n)) = month_day(&w) {
+        let date = match y {
+            Some(y) => NaiveDate::from_ymd_opt(y, m, d),
+            None => (0..2).find_map(|k| NaiveDate::from_ymd_opt(today.year() + k, m, d).filter(|x| *x >= today)),
+        };
+        match date {
+            Some(d) => (d.to_string(), n),
+            None => return words.join(" "), // "feb 30": the month word is then rejected
         }
-        ["next", "week", ..] => ((week + Duration::days(7)).to_string(), 2),
-        ["next", "month", ..] => (month.to_string(), 2),
-        ["next", d, ..] if weekday(d).is_some() => ((coming(today, weekday(d).unwrap()) + Duration::days(7)).to_string(), 2),
-        ["eow", ..] => ((week + Duration::days(6)).to_string(), 1),
-        ["end", "of", "week", ..] => ((week + Duration::days(6)).to_string(), 3),
-        ["eom", ..] => ((month - Duration::days(1)).to_string(), 1),
-        ["end", "of", "month", ..] => ((month - Duration::days(1)).to_string(), 3),
-        _ => return input.to_string(),
+    } else {
+        match w.as_slice() {
+            ["in", n, unit, ..] if n.bytes().all(|b| b.is_ascii_digit()) => {
+                match ["day", "week", "month", "year"].iter().find(|u| *unit == **u || unit.strip_suffix('s') == Some(**u)) {
+                    Some(u) => (format!("+{n}{}", &u[..1]), 3),
+                    None => return words.join(" "),
+                }
+            }
+            ["next", "week", ..] => ((week + Duration::days(7)).to_string(), 2),
+            ["next", "month", ..] => (month.to_string(), 2),
+            ["next", d, ..] if weekday(d).is_some() => ((coming(today, weekday(d).unwrap()) + Duration::days(7)).to_string(), 2),
+            ["eow", ..] => ((week + Duration::days(6)).to_string(), 1),
+            ["end", "of", "week", ..] => ((week + Duration::days(6)).to_string(), 3),
+            ["eom", ..] => ((month - Duration::days(1)).to_string(), 1),
+            ["end", "of", "month", ..] => ((month - Duration::days(1)).to_string(), 3),
+            _ => return words.join(" "),
+        }
     };
-    std::iter::once(head.as_str()).chain(words.into_iter().skip(n)).collect::<Vec<_>>().join(" ")
+    std::iter::once(head).chain(words.into_iter().skip(n)).collect::<Vec<_>>().join(" ")
+}
+
+/// An hour that takes "am"/"pm": "3", "12", "3:30".
+static TIME12: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^([1-9]|1[0-2])(:\d{2})?$").unwrap());
+
+/// Leading "jun 5", "5 june", "june 5th, 2027" in lowercase words W (month name of 3+ letters):
+/// (month, day, year, words used).
+fn month_day(w: &[&str]) -> Option<(u32, u32, Option<i32>, usize)> {
+    const MONTHS: [&str; 12] = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
+    let month = |s: &str| {
+        let s = s.trim_end_matches('.');
+        (s.len() >= 3).then(|| MONTHS.iter().position(|m| m.starts_with(s)))?.map(|i| i as u32 + 1)
+    };
+    let day = |s: &str| {
+        let s = s.trim_end_matches(',');
+        let s = ["st", "nd", "rd", "th"].iter().find_map(|x| s.strip_suffix(x)).unwrap_or(s);
+        ((1..=2).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit())).then(|| s.parse::<u32>().ok())?.filter(|d| (1..=31).contains(d))
+    };
+    let [a, b, ..] = w else { return None };
+    let (m, d) = match (month(a), day(b)) {
+        (Some(m), Some(d)) => (m, d),
+        _ => (month(b)?, day(a)?),
+    };
+    let y = w.get(2).filter(|y| y.len() == 4).and_then(|y| y.parse::<i32>().ok());
+    Some((m, d, y, 2 + y.is_some() as usize))
 }
 
 /// `read_date` for past days: a bare weekday name is the latest such day before today
-/// (a name equal to today's weekday is 7 days back), `yesterday` works, and a future date is rejected.
+/// (a name equal to today's weekday is 7 days back), a month and day without a year the latest
+/// one on or before today, `yesterday` works, and a future date is rejected.
 pub fn read_past_date(input: &str, today: NaiveDate) -> Option<When> {
     let first = input.split_whitespace().next().unwrap_or("").to_lowercase();
     if ["next", "in", "eow", "eom", "end"].contains(&first.as_str()) {
         return None; // future words
     }
+    let lower = input.to_lowercase();
+    let md = month_day(&lower.split_whitespace().collect::<Vec<_>>());
+    if let Some((m, d, None, n)) = md {
+        let date = (0..2).find_map(|k| NaiveDate::from_ymd_opt(today.year() - k, m, d).filter(|x| *x <= today))?;
+        let rest = input.split_whitespace().skip(n).collect::<Vec<_>>().join(" ");
+        let r = read_date(&format!("{date} {rest}"), today)?;
+        return (r.0 <= today).then_some(r);
+    }
     let input = if first == "yesterday" { input.to_lowercase().replacen("yesterday", "-1d", 1) } else { input.to_string() };
     let mut r = read_date(&input, today)?;
-    if first.starts_with(|c: char| c.is_ascii_alphabetic()) && first != "today" && first != "tomorrow" && first != "yesterday" {
+    if first.starts_with(|c: char| c.is_ascii_alphabetic()) && md.is_none() && first != "today" && first != "tomorrow" && first != "yesterday" {
         r.0 -= Duration::days(7); // read_date walked forward to today+1..today+7
         if r.0 >= today {
             r.0 -= Duration::days(7);
@@ -2617,16 +2669,30 @@ pub fn read_past_date(input: &str, today: NaiveDate) -> Option<When> {
 /// A date input as `read_date` reads it: date, time, repeater, warning cookie.
 pub type When = (NaiveDate, Option<String>, Option<String>, Option<String>);
 
-/// "9:30" -> "09:30", "9:00-10:30" -> "09:00-10:30"; None unless every part is a valid clock time.
+/// "9:30" -> "09:30", "9:00-10:30" -> "09:00-10:30", "3pm" -> "15:00", "9am-10:30am", "noon";
+/// None unless every part is a valid clock time.
 fn norm_time(t: &str) -> Option<String> {
+    let t = t.to_lowercase();
     let one = |s: &str| {
-        let (h, m) = s.split_once(':')?;
+        if s == "noon" {
+            return Some("12:00".to_string());
+        }
+        let (s, pm) = match (s.strip_suffix("am"), s.strip_suffix("pm")) {
+            (Some(s), _) => (s, Some(false)),
+            (_, Some(s)) => (s, Some(true)),
+            _ => (s, None),
+        };
+        if pm.is_some() && !TIME12.is_match(s) {
+            return None;
+        }
+        let (h, m) = s.split_once(':').or(pm.map(|_| (s, "00")))?;
         let ok = |p: &str, max: u32| (1..=2).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_digit()) && p.parse::<u32>().is_ok_and(|n| n <= max);
-        (ok(h, 23) && m.len() == 2 && ok(m, 59)).then(|| format!("{:02}:{m}", h.parse::<u32>().unwrap()))
+        let h: u32 = (ok(h, 23) && m.len() == 2 && ok(m, 59)).then(|| h.parse().unwrap())?;
+        Some(format!("{:02}:{m}", pm.map_or(h, |pm| h % 12 + if pm { 12 } else { 0 })))
     };
     match t.split_once('-') {
         Some((a, b)) => Some(format!("{}-{}", one(a)?, one(b)?)),
-        None => one(t),
+        None => one(&t),
     }
 }
 
@@ -3899,7 +3965,7 @@ mod tests {
         assert_eq!(read_date("15", t).unwrap().0, d("2026-10-15"));
         assert_eq!(read_date("nonsense", t), None);
         // Only a clock time (or range) may follow the date (#448).
-        for bad in ["fri 2pm", "fri foo", "+1w 14:00 x", "fri 25:00", "fri 9:60", "fri 9:5", "fri 10:00-", "14:00 x"] {
+        for bad in ["fri foo", "+1w 14:00 x", "fri 25:00", "fri 9:60", "fri 9:5", "fri 10:00-", "14:00 x"] {
             assert_eq!(read_date(bad, t), None, "{bad}");
         }
         assert_eq!(read_date("fri 9:30", t).unwrap().1.as_deref(), Some("09:30"));
@@ -3961,6 +4027,43 @@ mod tests {
     }
 
     #[test]
+    fn month_names_and_am_pm() {
+        let t = d("2026-10-02"); // Friday
+        let r = |s: &str| read_date(s, t);
+        let day = |s: &str| r(s).map(|w| w.0);
+        let time = |s: &str| r(s).and_then(|w| w.1);
+        // No year: the next one on or after today.
+        assert_eq!(day("jun 5"), Some(d("2027-06-05")));
+        assert_eq!(day("5 June"), Some(d("2027-06-05")));
+        assert_eq!(day("oct 2"), Some(t));
+        assert_eq!(day("Dec. 24th"), Some(d("2026-12-24")));
+        assert_eq!(day("sept 1st"), Some(d("2027-09-01")));
+        assert_eq!(day("5 june 2028"), Some(d("2028-06-05")));
+        assert_eq!(day("june 5th, 2025"), Some(d("2025-06-05")));
+        // Feb 29 without a year: this year, then next, else nothing.
+        assert_eq!(day("feb 29"), None);
+        assert_eq!(read_date("feb 29", d("2027-03-01")).unwrap().0, d("2028-02-29"));
+        for bad in ["feb 30", "jun 32", "jun", "ju 5", "jun 5 x", "5 foo"] {
+            assert_eq!(r(bad), None, "{bad}");
+        }
+        // am/pm and noon, alone, after a date, joined across a space, in ranges.
+        assert_eq!(time("3pm"), Some("15:00".into()));
+        assert_eq!(day("3pm"), Some(t));
+        assert_eq!(time("fri 3:30PM"), Some("15:30".into()));
+        assert_eq!(time("fri 3 pm"), Some("15:00".into()));
+        assert_eq!(time("12am"), Some("00:00".into()));
+        assert_eq!(time("12pm"), Some("12:00".into()));
+        assert_eq!(time("tomorrow noon"), Some("12:00".into()));
+        assert_eq!(time("fri 9am-10:30am"), Some("09:00-10:30".into()));
+        assert_eq!(r("jun 5 3pm +1y"), Some((d("2027-06-05"), Some("15:00".into()), Some("+1y".into()), None)));
+        assert_eq!(r("next fri 3pm"), Some((d("2026-10-16"), Some("15:00".into()), None, None)));
+        assert_eq!(day("in 3 days"), Some(d("2026-10-05")));
+        for bad in ["0pm", "13pm", "fri 13 pm", "fri 3 p", "fri 3:60pm", "pm", "fri 15 am"] {
+            assert_eq!(r(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
     fn reads_past_dates() {
         let t = d("2026-10-05"); // Monday
         assert_eq!(read_past_date("fri", t).unwrap().0, d("2026-10-02"));
@@ -3975,6 +4078,15 @@ mod tests {
         for future in ["next fri", "in 3 days", "eow", "eom", "end of month", "next week"] {
             assert_eq!(read_past_date(future, t), None, "{future}");
         }
+        // A month and day without a year is the latest one on or before today, in both orders.
+        assert_eq!(read_past_date("jun 5", t).unwrap().0, d("2026-06-05"));
+        assert_eq!(read_past_date("5 jun 3pm", t), Some((d("2026-06-05"), Some("15:00".into()), None, None)));
+        assert_eq!(read_past_date("oct 5", t).unwrap().0, t);
+        assert_eq!(read_past_date("dec 24", t).unwrap().0, d("2025-12-24"));
+        assert_eq!(read_past_date("24 Dec", t).unwrap().0, d("2025-12-24"));
+        assert_eq!(read_past_date("dec 24 2026", t), None);
+        assert_eq!(read_past_date("jun 5 2025", t).unwrap().0, d("2025-06-05"));
+        assert_eq!(read_past_date("feb 29", t), None);
     }
 
     #[test]

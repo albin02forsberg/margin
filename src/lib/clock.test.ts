@@ -34,6 +34,15 @@ test("parseWhen: minutes ago, HH:MM today, yesterday rollover, garbage", () => {
   assert.equal(naive(parseWhen("23:30", now)!), "2026-10-13T23:30:00");
   for (const bad of ["", "abc", "25:00", "10:75", "-5", "1.5"]) assert.equal(parseWhen(bad, now), null, bad);
 });
+test("parseWhen: am/pm, a time still ahead is yesterday", () => {
+  const now = new Date(2026, 9, 14, 10, 0, 0);
+  assert.equal(naive(parseWhen("9am", now)!), "2026-10-14T09:00:00");
+  assert.equal(naive(parseWhen("9:30 AM", now)!), "2026-10-14T09:30:00");
+  assert.equal(naive(parseWhen("3pm", now)!), "2026-10-13T15:00:00");
+  assert.equal(naive(parseWhen("12am", now)!), "2026-10-14T00:00:00");
+  assert.equal(naive(parseWhen("12pm", now)!), "2026-10-13T12:00:00");
+  for (const bad of ["0pm", "13pm", "3:75pm", "pm", "3 p"]) assert.equal(parseWhen(bad, now), null, bad);
+});
 
 test("dayTime: HH:MM or HHMM on a day, else null", () => {
   assert.equal(dayTime("2026-10-13", "9:30"), "2026-10-13T09:30:00");

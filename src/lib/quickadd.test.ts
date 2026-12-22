@@ -29,3 +29,11 @@ test("multi-word date phrases", () => {
   assert.deepEqual(parseQuickAdd("Plan the next").dates, []);
   assert.deepEqual(parseQuickAdd("next week").dates, []); // the title never ends up empty
 });
+test("month names and am/pm", () => {
+  assert.deepEqual(parseQuickAdd("Dentist jun 5 3pm").dates[0], { title: "Dentist", date: "jun 5 3pm" });
+  assert.deepEqual(parseQuickAdd("Lunch 5 june").dates[0], { title: "Lunch", date: "5 june" });
+  assert.deepEqual(parseQuickAdd("Trip June 5th, 2027").dates[0], { title: "Trip", date: "June 5th, 2027" });
+  assert.deepEqual(parseQuickAdd("Call Bob fri 3 pm").dates[0], { title: "Call Bob", date: "fri 3 pm" });
+  assert.deepEqual(parseQuickAdd("Standup noon").dates, [{ title: "Standup", date: "noon" }]);
+  assert.deepEqual(parseQuickAdd("Plan may party").dates, []);
+});

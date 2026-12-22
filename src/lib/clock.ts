@@ -36,13 +36,17 @@ export const inactiveStamp = (d: Date) =>
 export const naive = (d: Date) =>
   `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}T${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())}`;
 
-/** "25" = minutes ago, "14:05" = that time today (yesterday if still ahead of NOW); null if empty, invalid or future. */
+/** "25" = minutes ago, "14:05"/"2pm"/"2:05 pm" = that time today (yesterday if still ahead of NOW); null if empty, invalid or future. */
 export function parseWhen(input: string, now: Date): Date | null {
   const s = input.trim();
   let t: Date;
-  const hm = /^(\d{1,2}):(\d{2})$/.exec(s);
-  if (hm) {
-    const [h, m] = [+hm[1], +hm[2]];
+  const hm = /^(\d{1,2}):(\d{2})$/.exec(s), ap = /^(\d{1,2})(?::(\d{2}))?\s*([ap])m$/i.exec(s);
+  if (hm || ap) {
+    let [h, m] = hm ? [+hm[1], +hm[2]] : [+ap![1], +(ap![2] ?? 0)];
+    if (ap) {
+      if (h < 1 || h > 12) return null;
+      h = (h % 12) + (ap[3].toLowerCase() === "p" ? 12 : 0);
+    }
     if (h > 23 || m > 59) return null;
     t = new Date(now.getFullYear(), now.getMonth(), now.getDate(), h, m);
     if (t > now) t.setDate(t.getDate() - 1);
