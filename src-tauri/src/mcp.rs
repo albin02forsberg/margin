@@ -408,7 +408,7 @@ fn edit(c: &Config, root: &Path, all: &[Arc<org::OrgFile>], name: &str, args: &V
             let mut t = read.clone();
             for (k, kind) in [("scheduled", "SCHEDULED"), ("deadline", "DEADLINE")] {
                 if let Some(v) = given(k) {
-                    t = crate::planning_at(&t, line, kind, if v.is_empty() { "rm" } else { v }, crate::today()).map_err(|e| format!("{k}: {e}: {v}"))?;
+                    t = crate::planning_at(&t, line, kind, if v.is_empty() { "rm" } else { v }, crate::timeclock::now()).map_err(|e| format!("{k}: {e}: {v}"))?;
                 }
             }
             if c.log_reschedule {
