@@ -178,4 +178,7 @@ test("org macros: the cases shared with macros.rs (#1617)", () => {
   }
   assert.deepEqual([...macroDefs("#+MACRO: Hi hello $1\n#+macro: hi x\n#+MACRO: empty\n")], [["hi", "hello $1"], ["empty", ""]]);
   assert.deepEqual(macroSpans("#+MACRO: a A\n#+begin_src"), []);
+  // keyword(NAME) reads any #+NAME: without a #+MACRO: line; no keywords or defs means nothing expands
+  assert.deepEqual(macroSpans("#+FOO: bar\n{{{keyword(foo)}}}").map((h) => h.text), ["bar"]);
+  assert.deepEqual(macroSpans("{{{results(x)}}} and {{{title}}}\n"), []);
 });
