@@ -39,6 +39,21 @@ describe("Margin", () => {
     await (await browser.$(".tabs .tab.cur .x")).click();
   });
 
+  it("the picker is an accessible combobox whose active option follows the arrows (#1675)", async () => {
+    await browser.keys([Key.Ctrl, "k"]);
+    await find(".picker label span", "Run a command");
+    assert.equal(await browser.$(".picker").getAttribute("role"), "dialog");
+    const inp = await browser.$(".picker input");
+    assert.equal(await inp.getAttribute("role"), "combobox");
+    const active = async () => inp.getAttribute("aria-activedescendant");
+    assert.equal(await active(), "picker-opt-0");
+    await browser.keys(Key.ArrowDown);
+    await browser.waitUntil(async () => (await active()) === "picker-opt-1");
+    assert.equal(await (await browser.$$(".picker li"))[1].getAttribute("id"), "picker-opt-1");
+    await browser.keys(Key.Escape);
+    await noPicker();
+  });
+
   it("\"Show what's new\" opens the kept release notes (#513)", async () => {
     const { version } = JSON.parse(readFileSync(join(import.meta.dirname, "../src-tauri/tauri.conf.json"), "utf8"));
     await browser.execute((v) => localStorage.setItem("last-notes", JSON.stringify({ from: "0.0.1", to: v, body: "### Features\n- zoom" })), version);
