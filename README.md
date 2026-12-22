@@ -2,8 +2,7 @@
 
 # Margin
 
-Notes, tasks, a journal and time tracking in one fast desktop app (Linux,
-macOS, Windows). Notes are plain org files, so they stay readable anywhere;
+Notes, tasks, a journal and time tracking in one fast desktop app (Linux and Windows). Notes are plain org files, so they stay readable anywhere;
 the editor has vim keys.
 
 - **Notes** — org documents that render like a page: links, backlinks,
@@ -199,13 +198,10 @@ Download the latest build from
   `sudo pacman -U margin-bin-*.pkg.tar.zst`. Margin tells you when a release is out but
   doesn't install it itself; install the new package the same way. The release's `PKGBUILD`
   builds the same package with `makepkg -si` (it repackages the `.deb`). Not on the AUR yet.
-- **macOS** (10.15+) — `.dmg` (universal). Ad-hoc signed, not notarized: the first time,
-  right-click Margin → Open. If macOS still refuses, run
-  `xattr -dr com.apple.quarantine /Applications/Margin.app`.
 - **Windows** — `-setup.exe`. Not signed yet: SmartScreen → More info → Run anyway.
 
 **Nightly:** the [`nightly`](https://github.com/albin02forsberg/margin/releases/tag/nightly)
-prerelease is rebuilt from `main` once a day when it has changed (AppImage/.deb, .dmg,
+prerelease is rebuilt from `main` once a day when it has changed (AppImage/.deb,
 `-setup.exe`). Untested. Tick **Settings → Nightly updates** to have an installed copy update
 to them; unticking waits for the next stable release newer than your nightly.
 
@@ -225,7 +221,7 @@ stops it ([releaser.md](.claude/agents/releaser.md)).
 Opt-in nightly builds ([nightly.yml](.github/workflows/nightly.yml)) are built
 and published by CI from `main` without that per-build approval.
 Update bundles are signed with the project's updater key so installed copies
-only accept builds from this pipeline. macOS builds are ad-hoc signed. Windows
+only accept builds from this pipeline. New macOS installers are no longer produced. Windows
 signing via [SignPath Foundation](https://signpath.org) is planned (#13); once
 enabled, free code signing will be provided by SignPath.io, certificate by
 SignPath Foundation.

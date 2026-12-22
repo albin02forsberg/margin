@@ -55,8 +55,6 @@ jobs:
         include:
           - platform: ubuntu-22.04
             args: '--features embedded-ai --bundles appimage,deb'
-          - platform: macos-latest
-            args: '--target universal-apple-darwin --features embedded-ai --bundles app,dmg'
           - platform: windows-latest
             args: '--features embedded-ai --bundles nsis'
     runs-on: ${{ matrix.platform }}
@@ -67,8 +65,6 @@ jobs:
           node-version: 24
           cache: npm
       - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
@@ -79,7 +75,6 @@ jobs:
         with:
           recommends: true
       - name: llama.cpp CPU features
-        if: matrix.platform != 'macos-latest'
         shell: bash
         run: printf 'GGML_AVX=ON\nGGML_AVX2=ON\nGGML_FMA=ON\nGGML_F16C=ON\nGGML_BMI2=ON\n' >> "$GITHUB_ENV"
       - name: Nightly version
