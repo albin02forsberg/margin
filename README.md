@@ -172,6 +172,7 @@ untagged note. It then reviews that deck's due cards: `Space`/`Enter` shows the 
 session without grading it; `b` buries it until tomorrow (its interval and ease stay; a never-reviewed card is
 only skipped), and `Space n u` undoes that. `e` ends the review and opens the card's note at its heading. A line under the header shows
 the deck's forecast: due now, new (never reviewed), due tomorrow, and due in the next 7 days.
+When the queue empties, a summary shows the cards reviewed, the count per grade, the share graded again and the time; `Enter` closes it.
 `drill_new_per_day` (Settings → Flashcards, default 20, 0 = no limit) caps how many new cards a day
 brings in; the rest wait, shown as `new 20 (of 300)`. The count of new cards reviewed today is kept
 on this machine, not in the notes, so it isn't shared between synced machines. Scheduling is a simple
