@@ -168,7 +168,9 @@ own text (below any planning line and drawers, subheadings excluded) the answer.
 asks for a deck, which can be all cards, one note's (named by its path, e.g. `work/ideas`), one folder's (`books/`, nested notes included), or one tag's (own or inherited from a parent or
 `#+filetags`), each listed with its due and total counts. The picker is skipped when all the cards are in one
 untagged note. It then reviews that deck's due cards: `Space`/`Enter` shows the answer, then `1`–`4` grades it
-(again / hard / good / easy; "again" comes back later in the session). A line under the header shows
+(again / hard / good / easy; "again" comes back later in the session). `s` skips a card for this
+session without grading it; `b` buries it until tomorrow (its interval and ease stay; a never-reviewed card is
+only skipped), and `Space n u` undoes that. A line under the header shows
 the deck's forecast: due now, new (never reviewed), due tomorrow, and due in the next 7 days.
 `drill_new_per_day` (Settings → Flashcards, default 20, 0 = no limit) caps how many new cards a day
 brings in; the rest wait, shown as `new 20 (of 300)`. The count of new cards reviewed today is kept

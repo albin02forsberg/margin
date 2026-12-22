@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Flashcard review: the question, Space/Enter reveals the answer, 1-4 grades it; "again" comes back at the end.
+  // Flashcard review: the question, Space/Enter reveals the answer, 1-4 grades it; "again" comes back at the end; s skips, b buries until tomorrow.
   import { tick } from "svelte";
   import { cloze, type Card, type Grade } from "./drill";
 
@@ -9,20 +9,22 @@
   let shown = $state(false);
   let info = $state(""); // the deck and its forecast
   let done = $state(0);
+  let skipped = 0; // skipped or buried, not graded
   let box = $state<HTMLElement>();
   let prevFocus: HTMLElement | null = null;
   let busy = false; // a grade is being saved
   let onGrade: (c: Card, g: Grade) => Promise<boolean> = async () => true;
-  let closed: (n: number) => void = () => {};
+  let onBury: (c: Card) => Promise<boolean> = async () => true;
+  let closed: (r: { n: number; skipped: number }) => void = () => {};
 
   const parts = $derived(queue[0] ? cloze(queue[0].body) : null); // a cloze card: the body blanked, then revealed
 
   export const isOpen = () => active;
 
-  /** Review CARDS; GRADE saves one (false: skip the card); ABOUT is shown under the header. Resolves with the number graded. */
-  export async function open(cards: Card[], grade: (c: Card, g: Grade) => Promise<boolean>, about = ""): Promise<number> {
+  /** Review CARDS; GRADE saves one (false: skip the card); ABOUT is shown under the header. BURY pushes a scheduled card to tomorrow (false: failed). Resolves with the numbers graded and skipped. */
+  export async function open(cards: Card[], grade: (c: Card, g: Grade) => Promise<boolean>, about = "", bury: (c: Card) => Promise<boolean> = async () => true): Promise<{ n: number; skipped: number }> {
     prevFocus = document.activeElement as HTMLElement | null;
-    [queue, shown, done, onGrade, info, active] = [[...cards], false, 0, grade, about, true];
+    [queue, shown, done, skipped, onGrade, onBury, info, active] = [[...cards], false, 0, 0, grade, bury, about, true];
     await tick();
     box?.focus();
     return new Promise((r) => (closed = r));
@@ -31,7 +33,7 @@
   function close() {
     active = false;
     prevFocus?.focus();
-    closed(done);
+    closed({ n: done, skipped });
   }
 
   async function rate(g: Grade) {
@@ -45,10 +47,25 @@
     if (!queue.length) close();
   }
 
+  /** Drop the card without grading; BURIED first writes tomorrow's due date (scheduled cards only). */
+  async function skip(buried: boolean) {
+    const c = queue[0];
+    if (!c || busy) return;
+    busy = true;
+    const ok = !buried || !c.due || (await onBury(c).finally(() => (busy = false)));
+    busy = false;
+    if (!ok) return;
+    skipped++;
+    queue = queue.slice(1);
+    shown = false;
+    if (!queue.length) close();
+  }
+
   function key(e: KeyboardEvent) {
     e.stopPropagation();
     if (e.key === "Escape") close();
     else if ((e.key === " " || e.key === "Enter") && !shown) shown = true;
+    else if (e.key === "s" || e.key === "b") skip(e.key === "b");
     else if (shown && /^[1-4]$/.test(e.key)) rate(+e.key as Grade);
     else return;
     e.preventDefault();
@@ -72,8 +89,9 @@
           <button type="button" onclick={() => rate((i + 1) as Grade)}><kbd>{i + 1}</kbd> {l}</button>
         {/each}
       </footer>
+      <p class="hint">s skips · b buries until tomorrow</p>
     {:else}
-      <footer><span>Space or ↵ shows the answer · Esc stops</span><button type="button" class="primary" onclick={() => (shown = true)}>Show answer</button></footer>
+      <footer><span>Space or ↵ shows the answer · s skips · b buries · Esc stops</span><button type="button" class="primary" onclick={() => (shown = true)}>Show answer</button></footer>
     {/if}
   </div>
 {/if}
@@ -92,6 +110,7 @@
   mark { background: var(--accent); color: var(--bg); border-radius: 3px; padding: 0 2px; }
   .gap { color: var(--accent); font-weight: 600; }
   footer { display: flex; gap: var(--s2); align-items: center; margin-top: 18px; }
+  .hint { margin: var(--s2) 0 0; color: var(--dim); font-size: var(--fs-xs); }
   footer span { flex: 1; color: var(--dim); font-size: var(--fs-xs); }
   footer button { background: var(--bg); border: 1px solid var(--border); color: var(--fg); border-radius: var(--radius); padding: 7px 14px; font: var(--fs-md) var(--sans); cursor: pointer; }
   footer .primary { background: var(--accent); border-color: var(--accent); color: var(--bg); font-weight: 600; }

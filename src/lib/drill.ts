@@ -25,6 +25,9 @@ export function grade(card: Pick<Card, "interval" | "ease">, g: Grade, today: st
   return { due: addDays(today, interval), interval, ease };
 }
 
+/** The `org_edit` "prop" value that buries CARD until tomorrow (interval and ease stay), or null for a new card (burying would schedule it). */
+export const bury = (card: Pick<Card, "due">, today: string) => (card.due ? `DRILL_DUE ${addDays(today, 1)}` : null);
+
 /** The `org_edit` "prop" value that stores a schedule in the card's drawer. */
 export const propValue = (s: { due: string; interval: number; ease: number }) => `DRILL_DUE ${s.due}\nDRILL_INTERVAL ${s.interval}\nDRILL_EASE ${s.ease}`;
 

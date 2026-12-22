@@ -51,7 +51,7 @@
   import WhatsNew from "$lib/WhatsNew.svelte";
   import Rhythm from "$lib/Rhythm.svelte";
   import Activity from "$lib/Activity.svelte";
-  import { capNew, decks as drillDecks, due as drillDue, forecast as drillForecast, forecastLine, grade as drillGrade, propValue as drillProps, type Card } from "$lib/drill";
+  import { capNew, decks as drillDecks, due as drillDue, forecast as drillForecast, forecastLine, bury as drillBury, grade as drillGrade, propValue as drillProps, type Card } from "$lib/drill";
   import Projects from "$lib/Projects.svelte";
   import Ledger from "$lib/Ledger.svelte";
   import Habits from "$lib/Habits.svelte";
@@ -2652,14 +2652,17 @@
     const { cards, held } = capNew(drillDue(deck.cards, today), introduced, +(cfg?.config.drill_new_per_day ?? 20));
     const info = `${deck.label} · ${forecastLine(drillForecast(deck.cards, today), held)}`;
     if (!cards.length) return flash(`No flashcards due · ${info}${held ? ` · ${held} new held back until tomorrow` : ""}`);
-    const n = await drill!.open(cards, async (c, g) => {
+    const { n, skipped } = await drill!.open(cards, async (c, g) => {
       // The file may have changed since the cards were collected: only grade the same heading.
       if ((await heading(c))?.title !== c.title) return flash(`Skipped "${c.title}": the note changed`), false;
       const ok = await recorded(() => edit(c, "prop", drillProps(drillGrade(c, g, today)))).then(() => true, (e) => (flash(`${e}`), false));
       if (ok && !c.due && !seen.has(c)) seen.add(c), localStorage.setItem("drill-new", JSON.stringify({ date: today, n: ++introduced }));
       return ok;
-    }, info);
-    if (n) flash(`Reviewed ${n} card${n === 1 ? "" : "s"}`);
+    }, info, async (c) => {
+      if ((await heading(c))?.title !== c.title) return flash(`Skipped "${c.title}": the note changed`), false;
+      return recorded(() => edit(c, "prop", drillBury(c, today)!)).then(() => true, (e) => (flash(`${e}`), false));
+    });
+    if (n || skipped) flash(`Reviewed ${n} card${n === 1 ? "" : "s"}${skipped ? `, skipped ${skipped}` : ""}`);
   }
 
   /** Pick a tag used in notes, then a note or heading carrying it (#609). */
